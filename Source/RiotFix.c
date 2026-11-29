@@ -35,7 +35,6 @@
 #include "RiotTexture.h"
 #include "RiotButtons.h"
 #include "RiotAimAssist.h"
-#include "RiotGui.h"
 #include "RiotFiles.h"
 #include "RiotTrap.h"
 #include "RiotSdl.h"
@@ -125,7 +124,6 @@ static void Start(HINSTANCE Instance) {
         RiotAudioApply();
         RiotSdlApply();
         RiotAimAssistApply();   /* before the timing module, whose frame hook runs what is registered */
-        RiotGuiApply();         /* after the display module, so that the device hooks chain onto its refresh-rate ones */
         RiotTimingApply();
         RiotTextureApply();
         RiotButtonsApply();   /* after the texture module, whose reader it hands the atlas to */

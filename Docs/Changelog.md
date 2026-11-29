@@ -134,7 +134,11 @@ code and the ini files: `ForceCode`, `NameStringId`, `AppendRows`, `[Debug] Dump
 `TtbLook` now defaults to `0x401,0x402,0x3F9,0x3FA` in the code and is an active line in RiotFix.TTB.ini; `[Testing]`
 is gone from the templates (its options moved to their own sections); the options that only make sense as a fix
 (`NativeDevice`, `FixHintDeviceList`, `PadInHints`) and the old `[Debug]` switches are no longer listed, and keep
-their defaults when absent. To confirm in play: menus, hints with icons, rumble, map, aim assist and TTB camera.
+their defaults when absent.
+
+Dear ImGui is parked: the `[Gui]` window, its sources (`RiotGui*`), `Docs/ImGui.md` and `Vendor/` moved to `Parked/Gui/`, and
+the build scripts no longer look for `Vendor/imgui`. Nothing in the game depends on it any more.
+To confirm in play: menus, hints with icons, rumble, map, aim assist and TTB camera.
 
 ### 0.6.33 - 29 November 2026
 

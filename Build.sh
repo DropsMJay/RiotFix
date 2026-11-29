@@ -26,42 +26,8 @@ if [ -z "$Compiler" ]; then
     echo "  and put its bin folder on the PATH, or point CC straight at the compiler." >&2
     exit 1
 fi
-Sources="Source/RiotFix.c Source/RiotCore.c Source/RiotMemory.c Source/RiotRendering.c Source/RiotShader.c Source/RiotSystem.c Source/RiotDisplay.c Source/RiotAccessibility.c Source/RiotWindow.c Source/RiotAudio.c Source/RiotSdl.c Source/RiotInput.c Source/RiotPad.c Source/RiotTiming.c Source/RiotTexture.c Source/RiotTextureFormat.c Source/RiotDevice.c Source/RiotGui.c Source/RiotFiles.c Source/RiotTrap.c Source/RiotSettings.c Source/RiotAimAssist.c Source/RiotButtons.c Source/RiotButtonAtlas.c Source/RiotDiagnostics.c"
-# Dear ImGui is optional. With Vendor/imgui in place (Docs/ImGui.md says which release and where from) the window is
-# built in; without it RiotGuiStub.c stands in and [Gui] Enable=1 only writes a line to the log.
-Imgui=Vendor/imgui
-if [ -f "$Imgui/imgui.cpp" ]; then
-    # Dear ImGui is C++, so its objects are made with the C++ driver of the same compiler, and the DLL is linked
-    # with that driver too, which is what brings the C++ runtime along (statically: the game folder has no
-    # libstdc++ to find). The ImGui objects are kept in Build/imgui and made again only when their source is newer.
-    Cxx=${CXX:-${Compiler%gcc}g++}
-    if ! command -v "$Cxx" >/dev/null 2>&1; then
-        echo "Build.sh: $Imgui is there but no C++ compiler was found ($Cxx). Set CXX, or remove $Imgui to build without the window." >&2
-        exit 1
-    fi
-    Gui="with Dear ImGui"
-    Linker=$Cxx
-    Extra="-static -ldwmapi -lgdi32 -limm32"
-    CxxFlags="-O2 -fno-exceptions -fno-rtti -DIMGUI_IMPL_WIN32_DISABLE_GAMEPAD -I$Imgui -I$Imgui/backends"
-    mkdir -p Build/imgui
-    Objects=
-    for Source in $Imgui/imgui.cpp $Imgui/imgui_draw.cpp $Imgui/imgui_tables.cpp $Imgui/imgui_widgets.cpp \
-                  $Imgui/backends/imgui_impl_dx9.cpp $Imgui/backends/imgui_impl_win32.cpp Source/RiotGuiBridge.cpp; do
-        Object=Build/imgui/$(basename "${Source%.cpp}").o
-        if [ ! -f "$Object" ] || [ "$Source" -nt "$Object" ] || [ Source/RiotGuiBridge.h -nt "$Object" ]; then
-            "$Cxx" $CxxFlags -c "$Source" -o "$Object"
-        fi
-        Objects="$Objects $Object"
-    done
-else
-    Gui="without Dear ImGui (no $Imgui)"
-    Linker=$Compiler
-    Extra=
-    Objects=Build/imgui-stub.o
-    "$Compiler" -O2 -Wall -Wextra -c Source/RiotGuiStub.c -o "$Objects"
-fi
-
-# The C sources are compiled as C by the C compiler, one object each, then everything is linked by $Linker.
+Sources="Source/RiotFix.c Source/RiotCore.c Source/RiotMemory.c Source/RiotRendering.c Source/RiotShader.c Source/RiotSystem.c Source/RiotDisplay.c Source/RiotAccessibility.c Source/RiotWindow.c Source/RiotAudio.c Source/RiotSdl.c Source/RiotInput.c Source/RiotPad.c Source/RiotTiming.c Source/RiotTexture.c Source/RiotTextureFormat.c Source/RiotDevice.c Source/RiotFiles.c Source/RiotTrap.c Source/RiotSettings.c Source/RiotAimAssist.c Source/RiotButtons.c Source/RiotButtonAtlas.c Source/RiotDiagnostics.c"
+# The C sources are compiled as C by the C compiler, one object each, then everything is linked.
 mkdir -p Build/obj
 CObjects=
 for Source in $Sources; do
@@ -69,6 +35,6 @@ for Source in $Sources; do
     "$Compiler" -O2 -Wall -Wextra -DRiotFixBuild="\"$Stamp\"" -c "$Source" -o "$Object"
     CObjects="$CObjects $Object"
 done
-"$Linker" -shared $Strip -static-libgcc -o Build/dinput8.dll $CObjects $Objects Source/dinput8.def -lole32 -luuid $Extra
+"$Compiler" -shared $Strip -static-libgcc -o Build/dinput8.dll $CObjects Source/dinput8.def -lole32 -luuid
 cp Build/dinput8.dll Build/RiotFix.asi
-echo "Built RiotFix $Stamp with $Compiler, $Gui  -->  Build/dinput8.dll and Build/RiotFix.asi"
+echo "Built RiotFix $Stamp with $Compiler  -->  Build/dinput8.dll and Build/RiotFix.asi"

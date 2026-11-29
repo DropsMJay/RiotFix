@@ -32,7 +32,6 @@
 #include "RiotTiming.h"
 #include "RiotSdl.h"
 #include "RiotPad.h"
-#include "RiotGui.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -274,11 +273,11 @@ static volatile DWORD MenuSeen;
 static volatile DWORD PadUsedAt, MouseUsedAt;   /* GetTickCount of the last use of each, 0 = never */
 
 int RiotInputHidesCursor(void) {
-    const int Hidden = RiotGuiIsOpen() || (PadOn && PadUsedAt && (LONG)(PadUsedAt - MouseUsedAt) > 0);
+    const int Hidden = PadOn && PadUsedAt && (LONG)(PadUsedAt - MouseUsedAt) > 0;
     static int Was, Changes;
     if (Hidden != Was && Changes < 20) {   /* a few, so a mouse that never reads as still shows up in the log */
         Changes++;
-        Log("Controller: mouse cursor %s", Hidden ? (RiotGuiIsOpen() ? "hidden (the RiotFix window is open)" : "hidden (the pad was used last)") : "shown");
+        Log("Controller: mouse cursor %s", Hidden ? "hidden (the pad was used last)" : "shown");
     }
     Was = Hidden;
     return Hidden;
@@ -566,8 +565,6 @@ static HRESULT WINAPI KeyboardState(void *Self, DWORD Size, void *Data) {
     const HRESULT Result = OriginalGetDeviceState(Self, Size, Data);
     /* The mouse shares this method (dinput8 gives every device one vtable): its buttons start at byte 12, after
      * three LONG axes, 4 of them in a DIMOUSESTATE (16 bytes) and 8 in a DIMOUSESTATE2 (20 bytes). */
-    if (Self == MouseDevice && SUCCEEDED(Result) && Data && Size >= 16)
-        RiotGuiMouse((LONG *)Data, (unsigned char *)Data + 12, Size >= 20 ? 8 : 4);   /* zeroes them while the window is open */
     if (PadOn && Self == MouseDevice && SUCCEEDED(Result) && Data && Size >= 16) {
         unsigned char *Buttons = (unsigned char *)Data + 12;
         const LONG *Axes = (const LONG *)Data;   /* x, y and wheel, before the pad's buttons are added */
@@ -593,13 +590,11 @@ static HRESULT WINAPI KeyboardState(void *Self, DWORD Size, void *Data) {
         unsigned char *Keys = (unsigned char *)Data;
         for (int Key = 0; Key < 256; Key++) Keys[Key] |= PadKeys[Key];
     }
-    if (Self == KeyboardDevice && SUCCEEDED(Result) && Data && Size >= 256) RiotGuiKeyboard((unsigned char *)Data);
     return Result;
 }
 
 static HRESULT WINAPI KeyboardData(void *Self, DWORD ObjectSize, void *Data, DWORD *Count, DWORD Flags) {
     const HRESULT Result = OriginalGetDeviceData(Self, ObjectSize, Data, Count, Flags);
-    if (Self == KeyboardDevice && SUCCEEDED(Result) && Count && !(Flags & 1)) RiotGuiKeyboardEvents((unsigned long *)Count);
     if (LogKeyboard && Self == KeyboardDevice && SUCCEEDED(Result) && Data && Count) {
         static int Announced;
         if (!Announced++) Log("[keyboard] read as events: GetDeviceData, %lu-byte records, flags %lx",
