@@ -795,3 +795,118 @@ whether the EAX path exists for this game.
 The same session also repeats, on plain DirectSound, the engine's own refusal: `sound system flags 00, so
 effects are REFUSED for every sound`, 215 buffers created, 0 of them asking for an effect, 0 `SetFX` calls.
 Whatever reverb this game is going to get, the game is not going to ask for it.
+
+## The listener, HRTF and the 2D menu (0.6.28b -> 0.6.28c, PIH with DSOAL)
+
+### The 3D listener the game hands to DirectSound (measured)
+
+`IDirectSound3DListener` slots 10 (SetAllParameters), 11 (distance factor), 12 (doppler), 13 (orientation), 14
+(position) and 15 (rolloff) are watched read-only from `[Debug] LogAudio`. What a play session showed:
+
+- In the menu the position is 0,0,0 and the direction (0,0,1) with up (0,1,0), and stays so.
+- In play the position is in the hundreds of thousands to a million units (for example 916049, 202613, -1103913)
+  and the direction follows where the player looks, pitch included. The vectors have length 1 and the up vector is
+  perpendicular to the front one (checked on one sample: front . up = 0.00).
+- A 3D source in play is in the same coordinate system: right after a listener at 916049.94, 202613.61, -1103913.62
+  a source sits at 915731.31, 202615.38, -1103901.12. In the menu the sources were in the thousands.
+- Factors: doppler 0.0 (off), rolloff 1.0, distance factor 0.0023 at start and 0.0005 later.
+- The first 3D buffer is given minimum and maximum distance of 1,000,000,000, so DirectSound's own attenuation by
+  distance is practically absent for it; the volume the game sets (`SetVolume`) does the work. Only the first
+  buffer was logged, so this is not shown for the others.
+- **Not answered:** whether the position is the player's or the camera's. The camera log carries the field of view
+  and the lens, not a position. A test that needs no tool: stand still, switch first and third person, and see
+  whether the listener position jumps.
+
+### HRTF
+
+The pack of DSOAL with HRTF made the 2D menu sounds dull ("abafado"); the same sounds were normal on Windows'
+DirectSound and on DSOAL without HRTF. The reverb was on in the runs that sounded normal (Waves reverb on Windows,
+EAX on DSOAL), so it is not what dulls them. The player, who uses headphones only, heard no gain from HRTF in play
+either. Why HRTF colours a 2D stereo sound was not measured; that it does is the observation, not an explanation.
+Recommended: the DSOAL package without HRTF.
+
+### The reverb through EAX, in play
+
+DSOAL without HRTF, `Reverb=stonecorridor`: `reverb "stonecorridor" set through EAX 3.0 (level -1000, decay 2.70 s):
+ok`, 0 `SetFX` calls, no sound moved into software for it, 148 sounds asked to play and 0 failed. Judged good by ear.
+The Windows path puts a Waves reverb on each 3D sound (49 `SetFX` in one session), which carries the environment
+approximately; EAX sends it once.
+
+### The interface sound 5_0001
+
+`5_0001` is 72,910 bytes, 1.139 s, 32 kHz mono, category GUI, in-game volume 21% (the log's -1372 is -13.72 dB,
+which is 0.21). Its buffer is created when the menu loads. On the main menu the game plays `5_0002` (1501 ms) and
+`5_0003` (443 ms) and never asks for `5_0001`; it appears only later, right after a 1501 ms sound. The same on
+Windows' DirectSound with RiotFix, on DSOAL with RiotFix and, by ear, with RiotFix removed, so it is the game and
+not RiotFix or DSOAL. The per-play log stops at 120 plays, far after the menu.
+
+## Ties That Bind: two holds on a 3D sound (measured and read in Ghidra, 0.6.28zb -> 0.6.29)
+
+With "Use 3D Sound Buffers" on, the engine gives every 3D sound a second buffer (the object's field `+0xC4`, 
+a copy created with the effect flag and five seconds longer than the sound, flags `00020298`; the dry one is
+`00020098`). The game's own `SetFX` on it fails (`DSERR_FXUNAVAILABLE`), so the copy carries no effect of its own.
+The scripts and the dialogue queue wait for the sound object to go before they start the next sound, and two pieces of
+code kept the object alive only when that second buffer existed. With the box off there is no second buffer and
+neither applies, which is why that setting never showed the delay.
+
+### Hold 1: half a second (FUN_00441890, patched at 0x441971)
+
+`FUN_00441890` answers "is this sound still alive". For a timed sound it takes the time since the start, and when the
+object's slot 2 (`FUN_00449AD0`, "is `+0xC4` set") says yes it subtracts `DAT_005E62E0` (0.5f) before comparing with the
+duration (`[+0x36]`, read from the sound's definition by `FUN_00442730`). Every sound with a second buffer lived 0.5 s
+more. The conditional jump after the slot 2 call (`74 31`) becomes an unconditional one (`EB 31`). Measured: the
+dialogue sequence `0056`...`0060` follows within about 190 ms of the box-off timing. `[Audio] FixVoiceEndDelay`.
+
+### Hold 2: two and a half seconds (FUN_00448E90, patched at 0x448F15)
+
+The log of a short sound (`000a0458`, 685 ms) with the box on: the first `Stop` of the dry buffer at 688 ms, then
+nothing, then a second `Stop` and both `Release` calls at 2484 ms after the `Play`. The same for every short sound
+(`000a0031`, `002c`, `045f`, `0025`, `00030135`, `003c0067`); sounds of about 2.5 s or more are released at their end.
+The `Stop` is called from `SufferingTTB.exe+0x48EFA`, the return address inside `FUN_00448E90` (slot 12, "stop and
+release", argument 0 = not forced).
+
+What the code does (read, not guessed): it sets flag `0x200`, stops the dry buffer, then compares `[+0x108]` with zero
+(`FLD [ESI+0x108]`, `FCOMP 0.0f`, `TEST AH,0x41`, `JNZ 0x448F2A`). If it is greater than zero and the call is not forced
+(`TEST EBX,EBX`, `JNZ 0x448F2A`) it returns 0 without releasing anything. The destructor (`FUN_00449B00`) calls the same
+function with the argument 1, which does release. `FUN_004498D0` (slot 9, every frame) returns at once when `+0xC4` is
+zero and otherwise lowers `[+0x108]` by the frame time while it is above zero. So the object holds its buffers until
+the countdown ends: about 2.5 s after the start, whatever the sound's length. Where the countdown is given its first
+value was **not found**: the Ghidra search for writes to `+0x108` finds only the zeroing in the constructor
+(`0x448957`), the zeroing in slot 4 (`0x448DE8`) and the decrement (`0x449912`). It is positive at run time all the same,
+because nothing else explains the log.
+
+The fix turns the second test into an unconditional jump (`75 13` becomes `EB 13` at `0x448F15`), to the same target
+the game takes when the countdown is zero, so the sound is released when it ends, as with the box off.
+`[Audio] FixSoundTailHold`. Bytes at `0x448F0E` and `0x448F2A` are checked first.
+
+Measured with it (0.6.28zd, the same scene, box on, log on): `000a0458` to `000a045f` 718 ms (box off: 687 ms; before:
+2500 ms); no short sound released at the 2.5 s mark (47 of 47); cut-off one-shots 23 of 78 (box off: 26 of 76);
+no failed `Play`.
+
+### Is it a bug of the original game?
+
+Not proven either way. The countdown with a "forced" argument and a second buffer five seconds longer than the sound
+look made on purpose, as a way to let a reverb tail finish before the buffers go. What is certain is the effect: with
+the box on, every short sound keeps the dialogue queue waiting about 2.5 s. Whether the 2005 game did the same on the
+hardware it was made for was not tested. The reverb the player hears here comes from the sound card's EAX
+(through DSOAL), which keeps its own tail after a source stops; that the engine's hold is not needed for it is
+deduced from the failed `SetFX`, and judged by ear.
+
+## Ties That Bind under DSOAL: the game's own reverb through EAX 3.0 (0.6.29a -> 0.6.30)
+
+Measured (logs of 0.6.29a and 0.6.29b, DSOAL, "Use 3D Sound Buffers" on):
+
+- The game asks for its I3DL2 reverb on each wet buffer (flags 00020298) and writes the parameters with `SetAllParameters`.
+  Under DSOAL `SetFX` fails, so RiotFix answers it and sends what is written to the EAX 3.0 listener (one room for all
+  3D sounds). 1060 buffers asked for it in one session, no failure.
+- What the game writes is one room for every buffer at once: in a frame, all the active wet buffers receive the same
+  values, whatever each buffer's own volume. The values ramp one step per frame (for example -9154 to -3176 mB over about
+  half a second) and then stay. The 61 "different rooms" of a session are that ramp, not 61 environments. The
+  hypothesis that the level is a per-sound send tied to the buffer's volume is refuted: a buffer kept volume -1155
+  while the room moved.
+- After the ramp the room level is about -3176 mB (decay 2.50 s, reflections -611 at 15 ms, reverb 83 at 17 ms): very
+  quiet. Heard in play: with the game's own level it was inaudible; with +2500 mB (`EngineReverbBoost`) it sounds right.
+  The PS2 version's reverb is discreet as well.
+- Not known: where the ramp starts and why it stops there, and whether other levels ask for other templates (only one
+  level was played). The caller chain in the log came out empty, so the writer's address was not found.
+- Limit: EAX is one room for every 3D sound, so a sound the game would leave dry takes the room too.

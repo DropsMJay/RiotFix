@@ -18,4 +18,8 @@ void *RiotInputManager(void);
 /* 1 while a controller is the last thing used, so the mouse cursor is not drawn. */
 int RiotInputHidesCursor(void);
 
+/* Asks for the DirectInput devices to be watched even when nothing else needs it (the GUI window reads the mouse and
+ * the keyboard there). Call before the game makes its DirectInput. */
+void RiotInputWatchForGui(void);
+
 #endif

@@ -323,6 +323,38 @@ static int LoggedResolution, RescaleLogs;
 typedef void (ThisCall *SetLensFunctionType)(void *, float);
 static void ResetFrameAnchors(void);
 
+/* A lens the field-of-view override produced, which must not be rescaled.
+ *
+ * AngleFor hands the renderer an angle chosen so that the camera's own conversion, lens = Constant /
+ * tan(angle / 2), lands on FrustumHalfWidth / tan(h / 2): the constant cancels out, and what is left is a lens
+ * that means "h degrees across" whatever the lens constant is at the time. The horizontal view is
+ * 2 * atan(FrustumHalfWidth / lens) with a half width that never changes, so such a lens is already the answer
+ * and there is nothing to do to it when the constant moves.
+ *
+ * RescaleCameras exists for the other kind of lens - the one the game writes from its own angle, which does
+ * depend on the constant and has to follow it. Multiplying a pinned lens by that same ratio is the second half
+ * of issue #2, measured in SentinelSquadOne's log with ThirdPersonFieldOfView=67: the camera rests at 96.6935,
+ * which is 67.00 degrees across and exactly what was asked, and every change of framing moves it off that -
+ * x1.3333 to 128.925 (52.80 degrees) when a sequence takes the view, x0.75 to 72.5201 (82.86 degrees) when it
+ * hands the view back. 0.6.26 corrected the conversion; this is the rescale that follows it.
+ *
+ * The test is the lens itself and not a flag, because the renderer's array holds cameras of both kinds: one
+ * carrying a sequence's own lens still has to be rescaled, or a cutscene stops being framed the way the game
+ * framed it. A relative tolerance tells them apart with room to spare - the two framings are a third apart,
+ * and nothing else in the array lands within a whisker of the pinned value by accident. With no field of view
+ * asked for in the .ini there is nothing to pin and this answers no every time, which is the behaviour of
+ * every version before this one. */
+static int LensIsPinned(float Lens) {
+    if (A->FrustumHalfWidth <= 0.0f || Lens <= 0.0f) return 0;
+    const float Asked[2] = { PlayFieldOfView, FirstPersonFieldOfView };
+    for (int Index = 0; Index < 2; Index++) {
+        if (Asked[Index] <= 0.0f) continue;
+        const double Pinned = A->FrustumHalfWidth / tan(Asked[Index] * 0.5 / 57.29577951);
+        if (Pinned > 0.0 && fabs((double)Lens - Pinned) <= Pinned * 1.0e-4) return 1;
+    }
+    return 0;
+}
+
 static void RescaleCameras(float Ratio) {
     DWORD Renderer = *(DWORD *)A->RendererPointer;
     if (!Renderer) return;
@@ -333,6 +365,12 @@ static void RescaleCameras(float Ratio) {
         if (!Methods || Methods[A->SetLensSlot] != A->SetLens) continue;
         float Lens = *(float *)((char *)Camera + A->LensOffset);
         if (Lens <= 0.0f || Lens >= 3.0e38f) continue;
+        if (LensIsPinned(Lens)) {
+            if (RescaleLogs < 4)
+                Log("[widescreen] camera %d: lens %g left alone, it is the field of view asked for and holds "
+                    "whatever the lens constant does", Index, Lens);
+            continue;
+        }
         float *Second = (float *)((char *)Camera + A->SecondLensOffset);
         if (WidenCulling && *Second > 0.0f && *Second < 3.0e38f) *Second *= Ratio;
         ((SetLensFunctionType)A->SetLens)(Camera, Lens * Ratio);   /* writes the lens and rebuilds the view */
@@ -797,6 +835,39 @@ static void IconFrame(void) {
     }
 }
 
+/* ================================================================ Map zoom limit
+   [Map] ZoomMax. The map screen's update (PIH Suffering.rfl+0x26800; TTB SufferingTTB.rfl+0x14BD50, the vtable method
+   in the slot before the archive picture's draw) keeps its zoom between a minimum and a maximum. The maximum is a
+   float of 1.0 (PIH +0x14B628, TTB +0x1860F8), read by one "fcom dword ptr [..]" (D8 15) and one "fld dword ptr [..]"
+   (D9 05) of that update (PIH +0x26971 and +0x26980, TTB +0x14BEC7 and +0x14BED6). Measured in play, in both games:
+   writing 3.0 over that float lets the map zoom in three times as far. The float is a shared constant (664 reads of
+   it in the TTB), so only the address operands of those two instructions are pointed at a variable of RiotFix, and
+   the rest of the game keeps reading the original. */
+typedef struct { const char *Module; DWORD Constant, Compare, Load; } MapZoomAddresses;
+static const MapZoomAddresses MapZoom[GameCount] = {
+    [GamePIH] = { "Suffering.rfl",    0x14B628, 0x26971, 0x26980 },
+    [GameTTB] = { "SufferingTTB.rfl", 0x1860F8, 0x14BEC7, 0x14BED6 },
+};
+static float MapZoomMaxValue;
+static void MapZoomFrame(void) {
+    static int Done;
+    if (Done || CurrentGame == GameUnknown) return;
+    const MapZoomAddresses *Z = &MapZoom[CurrentGame];
+    HMODULE Rfl = GetModuleHandleA(Z->Module);
+    if (!Rfl) return;
+    Done = 1;
+    const DWORD Constant = (DWORD)Rfl + Z->Constant;
+    const DWORD Uses[2] = { (DWORD)Rfl + Z->Compare, (DWORD)Rfl + Z->Load };
+    unsigned char Expected[2][6] = { { 0xD8, 0x15 }, { 0xD9, 0x05 } };
+    for (int Index = 0; Index < 2; Index++) memcpy(Expected[Index] + 2, &Constant, 4);
+    int Patched = 0;
+    if (*(const float *)Constant == 1.0f && BytesAre(Uses[0], Expected[0], 6) && BytesAre(Uses[1], Expected[1], 6)) {
+        const DWORD Variable = (DWORD)&MapZoomMaxValue;
+        Patched = WriteCode(Uses[0] + 2, &Variable, 4) + WriteCode(Uses[1] + 2, &Variable, 4);
+    }
+    Log("Map zoom limit %g: %s", MapZoomMaxValue, Patched == 2 ? "ok" : "FAILED (unexpected .rfl)");
+}
+
 typedef int (ThisCall *CutsceneBarsFunctionType)(void *);
 static CutsceneBarsFunctionType OriginalCutsceneBars;
 static int ThisCall CutsceneBars(void *Renderer) {
@@ -924,8 +995,11 @@ static float AngleFor(DWORD Caller, float Degrees) {
      * now holds, applied that same correction a second time when the cutscene handed the view back. Hence a field
      * of view far wider than the one asked for, only on a new game, and right again after a load - where the
      * level's call happens with no cutscene in the way. Converting against the constant actually in force leaves
-     * the camera correct for the framing of the moment, and the rescale at the end of the cutscene then moves it
-     * to the other framing exactly once. */
+     * the camera correct for the framing of the moment.
+     *
+     * That was half of it. Whichever constant is used here, the conversion below cancels it out and the camera
+     * ends on FrustumHalfWidth / tan(h / 2), a lens that already means h degrees across and must then be left
+     * alone - see LensIsPinned, which is the other half and the one that was still moving it. */
     const double Constant = AppliedLensConstant > 0.0f ? AppliedLensConstant : OriginalLensConstant / AspectDifference;
     double Ratio = A->FrustumHalfWidth / Constant;
     return (float)(2.0 * atan(tan(Horizontal * 0.5 / 57.29577951) / Ratio) * 57.29577951);
@@ -1213,6 +1287,15 @@ void RiotDisplayApply(void) {
         Log("Widescreen.ArchiveScale=%g is invalid (use 0.1 to 1, or 0)", ArchiveScale);
         ArchiveScale = 0.0f;
     }
+
+    /* [Map] ZoomMax: how far the map screen zooms in (the game's own limit is 1). */
+    MapZoomMaxValue = IniFloat("Map", "ZoomMax", 3.0f);
+    if (MapZoomMaxValue == 1.0f) MapZoomMaxValue = 0.0f;
+    else if (!(MapZoomMaxValue >= 1.0f && MapZoomMaxValue <= 16.0f)) {
+        Log("Map.ZoomMax=%g is invalid (use 1 to 16)", MapZoomMaxValue);
+        MapZoomMaxValue = 0.0f;
+    }
+    if (MapZoomMaxValue != 0.0f) RiotTimingOnFrame(MapZoomFrame);
 
     /* [Display] RefreshRate: the rate asked for in full screen, in Hz. 0 = the one the game picks. */
     RefreshRate = IniInt("Display", "RefreshRate", 0);

@@ -175,7 +175,8 @@ Targeting, Auto Pitch or Vibration. Where those three are read was not found.
 
 The block in `Suffering.rfl` `0x10127FED` that `Docs/Controller.md` called the aim assist is the same code on the
 Xbox (`0x135A09`): a cone and line-of-sight test in the weapon code, run on both machines. It is not a console
-feature the PC lost.
+feature the PC lost. (The aim assist proper is a different thing, and the PC does have it: see
+`Docs/Controller.md`, "Aim assist".)
 
 ## 8. Ties That Bind (measured)
 

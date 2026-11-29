@@ -133,8 +133,9 @@ From the reimplementation's own survey of the retail data, confirmed to be about
   Vibration (`5:370`).
 - **How a hint names an input**: either a word from the string table or the input's own code written into the
   text as a character for the font to draw as a button icon, with a hash set of codes deciding which. Measured
-  in the expander; see `Docs/PadPort.md` section 7. The PS2 build does both in one line ("Use R1 button to
-  attack", "Use <cross icon> to open lockers"); the PC build only ever shows words.
+  in the expander; see `Docs/PadPort.md` sections 7a and 7b. The PS2 build does both in one line ("Use R1 button
+  to attack", "Use <cross icon> to open lockers"); the PC build only ever shows words, and since 0.6.28 RiotFix
+  supplies those words per pad family.
 - **Two of the cheats are colour filters**: Murnau Mode (black and white) and Tripping the Light Fantastic.
   Their codes are controller button sequences and this build never had a controller, so they may have been
   unreachable here since release. Tried in play with RiotFix's pad: the sequence did nothing, so the reader
@@ -142,7 +143,7 @@ From the reimplementation's own survey of the retail data, confirmed to be about
   switches is a way into the engine's own colour path, which is where a colour effect of ours should attach.
 - **A cone and line-of-sight test** in `Suffering.rfl` at `0x10127FED`–`0x10128083`, inside the ranged-weapon fire
   routine at `0x10127B30`. Once taken for aim assist; the Xbox runs the same code (`0x135A09`), so it is not a
-  console feature.
+  console feature. It is the weapon's cone test, and the aim assist is elsewhere: see "Aim assist" below.
 - Neither PC exe imports anything but `DirectInput8Create`; `GUID_SysKeyboard` and `GUID_SysMouse` are present
   (PIH `0x59784C`, `0x59785C`), `GUID_Joystick` is not. There is no joystick, gamepad, XInput or analog-axis string
   anywhere in either exe or `.rfl`.
@@ -187,3 +188,50 @@ Useful for other work, from the same survey: in 41 of the 52 interface classes t
 shared base, and **p1, p3, p4 and p5 are x, y, width and height as a percentage of the screen**. That is where a
 HUD element's own geometry comes from, which bears on any question of whether RiotFix is placing something wrongly
 or the template already says what it says.
+
+
+## Aim assist
+
+Offsets are from the start of `Suffering.rfl` (the Ghidra addresses there are +0x6DB00000; Docs elsewhere use the
+preferred base 0x10000000, which the game does not get when another DLL holds it - it was at 0x07E20000 in the
+session below, so read the base from the module list each time).
+
+**Read in the code (Ghidra):**
+- A weapon is a component of an entity (+0x60 of it, checked by a class hash). Its target is set by
+  `+0x273A0` `SetTarget(weapon, object, point*)`, which stores a handle at weapon+0xD8 and the point at +0xCC..+0xD4
+  (a null point zeroes them). Three callers: `+0x28490` (a controller's update, one caller at +0x29894), `+0x752E0`
+  (an event with a target and a cooldown) and `+0x958E0` (a target and point handed in, script-like).
+- `+0x28310` `Fire(weapon, spread)` stores the spread at weapon+0xC8, then either calls the fire routine
+  (`+0x127B30`, which tests the point against a cone from property 0x4C and spreads the shot by 0x4B x the factor) or,
+  when property 0x4D is not zero, sends the owner a message that starts an animation. The animation event reaches
+  the fire routine through the pointer stored at +0x1497D0, which is why its caller was in the exe (`+0xAAAD`).
+- In the controller update (`+0x28490`): `+0x4AD20` runs first. It releases a handle at controller+0x3CE, casts a
+  ray along the camera's forward vector scaled by 100000, and - if what it hits is not valid - builds a volume from
+  the owner's properties 0xDC..0xDE (angles) and 10 (range x 2048) and asks for the objects in it; the result goes
+  to a virtual method (+0x70). That is a *reading of the shape* of the decompile, whose floats are garbled.
+- Then the update tests `[flags] & 0x40` (at `+0x284E6`, the only place that tests the bit). On: the target handle at
+  controller+0xC gives the point (`+0x9E0F0`, position by a virtual method of the target). Off: the point is where
+  the crosshair's ray ends (`+0x9E230`) and the target is null.
+- The flags word is `+0x17AC6C`. 18 references, all reads but one, `OR 0x400`. **Nothing in the library sets
+  or clears 0x40.** Its value at one point in play was 0x32F (bit 0x40 off).
+
+**Measured (Cheat Engine, in play):**
+- `+0x127B30` runs on every shot of the player's weapon, whether at nothing, a gas cylinder or an enemy (the same
+  weapon object each time). At an enemy, weapon+0xD8 held 0 and +0xCC..+0xD4 held a point (about 936k, 163k, 945k).
+- The only writer of +0xCC is `+0x273BF` (inside the setter, 11 hits); the only writer of +0xD8 seen is `+0x281E7`,
+  inside the fire routine, writing 0.
+- Setting bit 0x40 of the flags word by hand in a running game made the aim assist work (reported; no details taken).
+
+**RiotFix:** `[Controller] AimAssist=1` (`Source/RiotAimAssist.c`) sets the bit once the library is loaded, after
+checking that the `test byte ptr [word], 0x40` at +0x284E6 is the expected one, and sets it again if something
+clears it (and logs that). The Suffering only. First built in 0.6.28l. Proven in play in 0.6.33 (Ties That Bind confirmed; it is the same switch in both games).
+
+**Ties That Bind (read in Ghidra, `SufferingTTB.rfl`, base `0x6DD00000`):** the flags word is `+0x1B10A0`. Two tests of
+its bit 0x40, both on the weapon component's class hash: `+0x20EF6` in the weapon controller's update
+(`FUN_6DD20EA0`, bit off: no target and the point is the end of the crosshair's ray; bit on: the handle at
+controller+0xC gives the point) and `+0x2A102` in the target finder (`FUN_6DD2A0A0`, returns when the bit is off).
+`RiotAimAssist.c` has the first as its check and logs the second.
+
+**Open:** what the assist does with the mouse (it is the engine's, for any device, and may be unwanted there); whether
+the bit survives level changes and deaths (the log will say); which bit, if any, is Auto Pitch Correction (bits 0x10
+and 0x4 of the same word are tested in several places and have not been looked at); the same word in Ties That Bind.

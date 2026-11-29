@@ -32,6 +32,8 @@
 #include "RiotTiming.h"
 #include "RiotSdl.h"
 #include "RiotPad.h"
+#include "RiotGui.h"
+#include <stdio.h>
 #include <string.h>
 
 typedef struct {
@@ -94,7 +96,38 @@ static int ActionsSeenCount;
 static CRITICAL_SECTION ActionsLock;
 static int ActionsLockMade;
 
-static void ReportAction(int Set, int Action, int Mode, float Value) {
+/* Who is behind a question: the words on the stack above the hook that point into the game's code just after a call
+ * instruction. It is a heuristic (a stale word can look the same), which is why the addresses are only to be opened in
+ * the disassembler and checked there. The first one is the immediate caller; the later ones are the ones above it. */
+static void CallChain(const void *Frame, char *Out, size_t Size) {
+    Out[0] = 0;
+    size_t Used = 0;
+    int Found = 0;
+    const DWORD *Stack = (const DWORD *)Frame;
+    /* The game's screens live in the .rfl, so its return addresses count too; they are written as rfl+offset. */
+    const char *RflName = CurrentGame == GameTTB ? "SufferingTTB.rfl" : "Suffering.rfl";
+    const void *Exe = (const void *)GetModuleHandleA(NULL);
+    const void *Rfl = (const void *)GetModuleHandleA(RflName);
+    for (int Index = 1; Index < 192 && Found < 10; Index++) {
+        const DWORD Word = Stack[Index];
+        MEMORY_BASIC_INFORMATION Region;
+        if (Word < 0x10000 || !VirtualQuery((const void *)(size_t)Word, &Region, sizeof Region)) continue;
+        const int InExe = Region.AllocationBase == Exe;
+        const int InRfl = Rfl && Region.AllocationBase == Rfl;
+        if (!InExe && !InRfl) continue;
+        if (!(Region.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) continue;
+        const unsigned char *At = (const unsigned char *)(size_t)Word;
+        if (At[-5] != 0xE8 && At[-6] != 0xFF && At[-2] != 0xFF && At[-3] != 0xFF) continue;
+        const int Wrote = InRfl
+            ? snprintf(Out + Used, Size - Used, "%srfl+%lx", Found ? " " : "", (unsigned long)(Word - (DWORD)(size_t)Rfl))
+            : snprintf(Out + Used, Size - Used, "%s%08lx", Found ? " " : "", (unsigned long)Word);
+        if (Wrote < 0 || (size_t)Wrote >= Size - Used) break;
+        Used += (size_t)Wrote;
+        Found++;
+    }
+}
+
+static void ReportAction(int Set, int Action, int Mode, float Value, const void *Caller, const void *Frame) {
     if (!ActionsLockMade) return;
     EnterCriticalSection(&ActionsLock);
     ActionSeen *Found = NULL;
@@ -107,9 +140,29 @@ static void ReportAction(int Set, int Action, int Mode, float Value) {
         Found = &ActionsSeen[ActionsSeenCount++];
         Found->Set = Set; Found->Action = Action; Found->Mode = Mode; Found->Value = Value;
         LeaveCriticalSection(&ActionsLock);
-        Log("[input] action 0x%03x is asked about (set %08x, mode %d), first answer %.3f",
-            (unsigned)Action, (unsigned)Set, Mode, (double)Value);
+        /* The caller is where in the game's code the question came from: the way to the function that uses an action
+           when no instruction names the action's id (a dialog's control ids look the same in a scalar search). */
+        char Chain[256];
+        CallChain(Frame, Chain, sizeof Chain);
+        Log("[input] action 0x%03x is asked about (set %08x, mode %d), first answer %.3f, from %p, calls: %s",
+            (unsigned)Action, (unsigned)Set, Mode, (double)Value, Caller, Chain);
         return;
+    }
+    /* A mouse wheel notch reads 4.7 or more, nothing else does (the look axes stay under 1.1). Every different place
+       that sees one is logged once, because the first question about an action is not always the one that uses it. */
+    if (Value >= 2.0f || Value <= -2.0f) {
+        static char NotchSeen[48][288];
+        static int NotchSeenCount;
+        char Chain[256], Key[288];
+        CallChain(Frame, Chain, sizeof Chain);
+        snprintf(Key, sizeof Key, "%x/%d/%s", (unsigned)Action, Mode, Chain);
+        int Known = 0;
+        for (int Index = 0; Index < NotchSeenCount && !Known; Index++) Known = strcmp(NotchSeen[Index], Key) == 0;
+        if (!Known && NotchSeenCount < 48) {
+            memcpy(NotchSeen[NotchSeenCount++], Key, sizeof Key);
+            Log("[input] action 0x%03x (set %08x, mode %d) reads a wheel notch (%.3f) from %p, calls: %s",
+                (unsigned)Action, (unsigned)Set, Mode, (double)Value, Caller, Chain);
+        }
     }
     const float Was = Found->Value;
     if (Was == Value) { LeaveCriticalSection(&ActionsLock); return; }
@@ -221,11 +274,11 @@ static volatile DWORD MenuSeen;
 static volatile DWORD PadUsedAt, MouseUsedAt;   /* GetTickCount of the last use of each, 0 = never */
 
 int RiotInputHidesCursor(void) {
-    const int Hidden = PadOn && PadUsedAt && (LONG)(PadUsedAt - MouseUsedAt) > 0;
+    const int Hidden = RiotGuiIsOpen() || (PadOn && PadUsedAt && (LONG)(PadUsedAt - MouseUsedAt) > 0);
     static int Was, Changes;
     if (Hidden != Was && Changes < 20) {   /* a few, so a mouse that never reads as still shows up in the log */
         Changes++;
-        Log("Controller: mouse cursor %s", Hidden ? "hidden (the pad was used last)" : "shown (the mouse was used)");
+        Log("Controller: mouse cursor %s", Hidden ? (RiotGuiIsOpen() ? "hidden (the RiotFix window is open)" : "hidden (the pad was used last)") : "shown");
     }
     Was = Hidden;
     return Hidden;
@@ -435,7 +488,7 @@ static float ThisCall ActionQuery(void *Self, int Set, int Action, int Mode) {
         const float FromPad = PadValueFor(Action);
         if (FromPad > Value) Value = FromPad;
     }
-    if (LogActions) ReportAction(Set, Action, Mode, Value);
+    if (LogActions) ReportAction(Set, Action, Mode, Value, __builtin_return_address(0), __builtin_frame_address(0));
     if (LogBindings && NativePad) RiotPadWatchQuery(Set, (DWORD)Action, Mode, Value);
     return Value;
 }
@@ -513,6 +566,8 @@ static HRESULT WINAPI KeyboardState(void *Self, DWORD Size, void *Data) {
     const HRESULT Result = OriginalGetDeviceState(Self, Size, Data);
     /* The mouse shares this method (dinput8 gives every device one vtable): its buttons start at byte 12, after
      * three LONG axes, 4 of them in a DIMOUSESTATE (16 bytes) and 8 in a DIMOUSESTATE2 (20 bytes). */
+    if (Self == MouseDevice && SUCCEEDED(Result) && Data && Size >= 16)
+        RiotGuiMouse((LONG *)Data, (unsigned char *)Data + 12, Size >= 20 ? 8 : 4);   /* zeroes them while the window is open */
     if (PadOn && Self == MouseDevice && SUCCEEDED(Result) && Data && Size >= 16) {
         unsigned char *Buttons = (unsigned char *)Data + 12;
         const LONG *Axes = (const LONG *)Data;   /* x, y and wheel, before the pad's buttons are added */
@@ -538,11 +593,13 @@ static HRESULT WINAPI KeyboardState(void *Self, DWORD Size, void *Data) {
         unsigned char *Keys = (unsigned char *)Data;
         for (int Key = 0; Key < 256; Key++) Keys[Key] |= PadKeys[Key];
     }
+    if (Self == KeyboardDevice && SUCCEEDED(Result) && Data && Size >= 256) RiotGuiKeyboard((unsigned char *)Data);
     return Result;
 }
 
 static HRESULT WINAPI KeyboardData(void *Self, DWORD ObjectSize, void *Data, DWORD *Count, DWORD Flags) {
     const HRESULT Result = OriginalGetDeviceData(Self, ObjectSize, Data, Count, Flags);
+    if (Self == KeyboardDevice && SUCCEEDED(Result) && Count && !(Flags & 1)) RiotGuiKeyboardEvents((unsigned long *)Count);
     if (LogKeyboard && Self == KeyboardDevice && SUCCEEDED(Result) && Data && Count) {
         static int Announced;
         if (!Announced++) Log("[keyboard] read as events: GetDeviceData, %lu-byte records, flags %lx",
@@ -580,8 +637,11 @@ static HRESULT WINAPI CreateDevice(void *Self, const GUID *Which, void **Device,
     return Result;
 }
 
+static int GuiWanted;
+void RiotInputWatchForGui(void) { GuiWanted = 1; }
+
 void RiotInputWatchDirectInput(void *DirectInput) {
-    if ((!LogKeyboard && !PadWanted) || !DirectInput || OriginalCreateDevice) return;
+    if ((!LogKeyboard && !PadWanted && !GuiWanted) || !DirectInput || OriginalCreateDevice) return;
     const DWORD Vtable = *(const DWORD *)DirectInput;
     OriginalCreateDevice = (CreateDeviceFunctionType)((const DWORD *)Vtable)[3];
     Log("DirectInput devices watched: %s",

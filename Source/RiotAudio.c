@@ -63,8 +63,10 @@ typedef struct {
      * no card has done since hardware mixing left Windows). When they run out, a new sound takes the voice of the
      * quietest-priority sound playing and stops it where it stands, which is why a shot fired in a busy room can be
      * cut off the instant it starts. These are the two numbers in the code, written as plain values. Ties That Bind
-     * already gives itself thirty-two of each, and takes both from one instruction, so there a single number sets
-     * both and the two addresses below are the same one. */
+     * already gives itself thirty-two of each (read from the running game's own code at 0x44A4B1, see the log), and
+     * takes both from one instruction, so there a single number sets both and the two addresses below are the same
+     * one. NOTE: the Ghidra copy of SufferingTTB.exe shows 0x40 at that instruction (cause not known: another
+     * build, or a copy already edited), so check what it shows against a log before relying on it. */
     DWORD VoiceCount, ThreeDimensionalVoiceCount;
     /* The Suffering clears the flag that lets its sound system ask for an effect, in its own constructor and with no
      * test of the configuration screen's EAX box (0x44423C: and eax, 0xFFFFFFFD). Ties That Bind tests the box there
@@ -86,7 +88,15 @@ typedef struct {
 
 static const AudioAddresses Addresses[GameCount] = {
     [GamePIH] = { 0x58B038, 0x58B040, 0x5C6DB8, 0x5DC1B8, 0x20, 0x5B9B18, 0x444227, 0x444235, 0x44423C, 0x17BF78, { 0xA0, 0xA4, 0xA8 }, { 0x441410, 0x441B00, 0x441A80 }, 0x5C6DF8, 0x666, 0x446 },
-    [GameTTB] = { 0x5E5038, 0x5E5040, 0x639F98, 0x63FD24, 0x1E, 0x62A030, 0x44A4B1, 0x44A4B1, 0, 0x1B20B4, { 0, 0, 0 }, { 0, 0, 0 }, 0, 0, 0 },
+    /* Ties That Bind. The play method is slot 0xB0 of the sound system's vtable (0x5EAB38: the log's four known
+     * methods stand at 0xC8, 0x10C, 0x114 and 0x11C of it, as in the first game), FUN_004476F0, which takes four
+     * arguments, like the first game's. Slots 0xB4 and 0xB8 (0x447DA0, 0x447D20) are left out: their argument counts
+     * have not been measured. The limit is the float at 0x639FD8, read by that method (0x4478CA, against the SQUARED
+     * length that FUN_004094B0 leaves on the FPU) and at 0x4418E4. Its value is 0 in the file, so the game sets it
+     * somewhere this listing does not show: [Debug] LogAudio prints what it holds in play. The refusal flag (0x67E)
+     * and the voice count (0x45E) are the fields the same method tests, by position (first game 0x666, 0x446); they
+     * only feed log lines. */
+    [GameTTB] = { 0x5E5038, 0x5E5040, 0x639F98, 0x63FD24, 0x1E, 0x62A030, 0x44A4B1, 0x44A4B1, 0, 0x1B20B4, { 0xB0, 0, 0 }, { 0x4476F0, 0, 0 }, 0x639FD8, 0x67E, 0x45E },
 };
 static const AudioAddresses *A;
 
@@ -94,7 +104,8 @@ static int LogAudio, SoftwareBuffers;
 static LONG VolumeFloor;
 static int CarryEngineReverb;
 
-typedef struct KnownBufferRecord { void *Buffer; DWORD Flags, Milliseconds, Bytes, PlayedAt; volatile LONG Looping; } KnownBuffer;
+typedef struct KnownBufferRecord { void *Buffer; DWORD Flags, Milliseconds, Bytes, PlayedAt; volatile LONG Looping;
+                                    DWORD StatusPolls, StatusLogged, PositionPolls; } KnownBuffer;
 static KnownBuffer KnownBuffers[1024]; static volatile LONG KnownBufferCount;
 /* DirectSound hands the same address out again once a buffer is released, so the table is read from the newest entry
  * backwards: an address that has been reused must report the sound that is in it now, not the one that was there
@@ -415,8 +426,109 @@ typedef HRESULT (WINAPI *CreateFunctionType)(LPCGUID, LPDIRECTSOUND8 *, LPUNKNOW
 typedef HRESULT (WINAPI *CreateSoundBufferFunctionType)(IDirectSound8 *, LPCDSBUFFERDESC, LPDIRECTSOUNDBUFFER *, LPUNKNOWN);
 typedef HRESULT (WINAPI *StopFunctionType)(IDirectSoundBuffer *);
 static StopFunctionType OriginalStop;
+
+/* [Debug] LogStatus: what the engine's own calls to GetStatus see on a long sound (a voice), and when. The engine
+ * decides a sound is over by asking the buffer, and a pause before the next line that only shows with 3D buffers on
+ * has to be somewhere between the end of the audio and the moment the answer says "not playing". Three lines per
+ * play, each once: the first poll, the first poll after the sound should have ended, and the first answer without
+ * DSBSTATUS_PLAYING, each with the time since Play (see [Debug] LogTime) and how many polls came before it. Only
+ * calls made from the executable count: RiotFix's own are left out. */
+typedef HRESULT (WINAPI *GetStatusFunctionType)(IDirectSoundBuffer *, LPDWORD);
+static GetStatusFunctionType OriginalGetStatus;
+static int LogStatus;
+static HMODULE GameModule;
+static int CalledFromTheGame(DWORD Address) {
+    MEMORY_BASIC_INFORMATION Information;
+    return VirtualQuery((const void *)(size_t)Address, &Information, sizeof Information) &&
+           Information.AllocationBase == (void *)GameModule;
+}
+static DWORD StatusMinimum = 1500;   /* [Debug] LogStatusMinimum: the shortest sound these lines are written for */
+static HRESULT WINAPI GetStatusWatched(IDirectSoundBuffer *Self, LPDWORD Status) {
+    const DWORD Caller = (DWORD)(size_t)__builtin_return_address(0);
+    const HRESULT Result = OriginalGetStatus(Self, Status);
+    if (!LogAudio || !LogStatus || FAILED(Result) || !Status || !CalledFromTheGame(Caller)) return Result;
+    KnownBuffer *Known = FindBufferToChange(Self);
+    if (!Known || !Known->PlayedAt || Known->Milliseconds < StatusMinimum) return Result;
+    const DWORD Since = GetTickCount() - Known->PlayedAt;
+    const DWORD Polls = ++Known->StatusPolls;
+    const int Playing = (*Status & DSBSTATUS_PLAYING) != 0;
+    DWORD Which = 0;
+    if (!(Known->StatusLogged & 1)) Which |= 1;
+    if (Since >= Known->Milliseconds && !(Known->StatusLogged & 2)) Which |= 2;
+    if (!Playing && !(Known->StatusLogged & 4)) Which |= 4;
+    if (!Which) return Result;
+    Known->StatusLogged |= Which;
+    char Name[MAX_PATH + 24];
+    AddressName(Caller, Name, sizeof Name);
+    Log("[audio] status of %p (%lu ms sound) asked by %s: %s, %lu ms after play, poll %lu%s%s", (void *)Self,
+        (unsigned long)Known->Milliseconds, Name, Playing ? "playing" : "NOT playing", (unsigned long)Since,
+        (unsigned long)Polls, (Which & 2) ? " [past the end of the sound]" : "", (Which & 4) ? " [first answer without playing]" : "");
+    return Result;
+}
+/* [Debug] LogStatus, continued: when the engine lets a buffer go, and whether it ever asks where the play cursor is.
+ * Release is what ends a sound object's hold on its two buffers (the dry one and, with 3D on, the one with the effect),
+ * so a script that waits for "the sound is gone" can only be waiting until the Release. One line per Release made from
+ * the executable on a sound of at least [Debug] LogStatusMinimum ms, with the time since Play and since the end of the
+ * audio, how many GetStatus and GetCurrentPosition calls the engine made on it, and who called. The first
+ * GetCurrentPosition call of each play is written too. */
+typedef HRESULT (WINAPI *GetCurrentPositionFunctionType)(IDirectSoundBuffer *, LPDWORD, LPDWORD);
+typedef ULONG (WINAPI *ReleaseFunctionType)(IDirectSoundBuffer *);
+static GetCurrentPositionFunctionType OriginalGetCurrentPosition;
+static ReleaseFunctionType OriginalRelease;
+static volatile LONG ReleaseLogLines;
+static HRESULT WINAPI GetCurrentPositionWatched(IDirectSoundBuffer *Self, LPDWORD Play, LPDWORD Write) {
+    const DWORD Caller = (DWORD)(size_t)__builtin_return_address(0);
+    const HRESULT Result = OriginalGetCurrentPosition(Self, Play, Write);
+    if (!LogAudio || !LogStatus || FAILED(Result) || !CalledFromTheGame(Caller)) return Result;
+    KnownBuffer *Known = FindBufferToChange(Self);
+    if (!Known || !Known->PlayedAt || Known->Milliseconds < StatusMinimum) return Result;
+    if (++Known->PositionPolls != 1 || !LogRoom(ReleaseLogLines, 600)) return Result;
+    char Name[MAX_PATH + 24];
+    AddressName(Caller, Name, sizeof Name);
+    Log("[audio] position of %p (%lu ms sound, flags %08lx) asked by %s: play cursor %lu, %lu ms after play",
+        (void *)Self, (unsigned long)Known->Milliseconds, (unsigned long)Known->Flags, Name,
+        Play ? (unsigned long)*Play : 0UL, (unsigned long)(GetTickCount() - Known->PlayedAt));
+    return Result;
+}
+static ULONG WINAPI ReleaseWatched(IDirectSoundBuffer *Self) {
+    const DWORD Caller = (DWORD)(size_t)__builtin_return_address(0);
+    DWORD Milliseconds = 0, Flags = 0, Since = 0, StatusPolls = 0, PositionPolls = 0;
+    int Wanted = 0;
+    if (LogAudio && LogStatus && CalledFromTheGame(Caller)) {
+        const KnownBuffer *Known = FindBuffer(Self);   /* read before the call: the buffer may not outlive it */
+        if (Known && Known->PlayedAt && Known->Milliseconds >= StatusMinimum) {
+            Wanted = 1; Milliseconds = Known->Milliseconds; Flags = Known->Flags;
+            Since = GetTickCount() - Known->PlayedAt; StatusPolls = Known->StatusPolls; PositionPolls = Known->PositionPolls;
+        }
+    }
+    const ULONG Left = OriginalRelease(Self);
+    if (Wanted && LogRoom(ReleaseLogLines, 600)) {
+        char Name[MAX_PATH + 24];
+        AddressName(Caller, Name, sizeof Name);
+        Log("[audio] release of %p (%lu ms sound, flags %08lx) by %s: %lu ms after play (%+ld ms from the end of the audio), "
+            "%lu reference(s) left, engine calls before it: GetStatus %lu, GetCurrentPosition %lu", (void *)Self,
+            (unsigned long)Milliseconds, (unsigned long)Flags, Name, (unsigned long)Since,
+            (long)Since - (long)Milliseconds, (unsigned long)Left, (unsigned long)StatusPolls, (unsigned long)PositionPolls);
+    }
+    return Left;
+}
 static HRESULT WINAPI Stop(IDirectSoundBuffer *Self) {
     DWORD Status = 0;
+    /* [Debug] LogStatus: every Stop of a long sound, playing or not, with the time since its Play. The ordinary
+     * accounting below only speaks of a buffer that was still playing, so a stop that comes after the audio ended
+     * (the engine letting go of a voice late) leaves no line at all. */
+    if (LogAudio && LogStatus) {
+        const KnownBuffer *Long = FindBuffer(Self);
+        if (Long && Long->PlayedAt && Long->Milliseconds >= StatusMinimum) {
+            DWORD Now = 0;
+            IDirectSoundBuffer_GetStatus(Self, &Now);
+            char Name[MAX_PATH + 24];
+            AddressName((DWORD)(size_t)__builtin_return_address(0), Name, sizeof Name);
+            Log("[audio] stop of %p (%lu ms sound) by %s: %s, %lu ms after play", (void *)Self,
+                (unsigned long)Long->Milliseconds, Name, (Now & DSBSTATUS_PLAYING) ? "still playing" : "already finished",
+                (unsigned long)(GetTickCount() - Long->PlayedAt));
+        }
+    }
     if (SUCCEEDED(IDirectSoundBuffer_GetStatus(Self, &Status)) && (Status & DSBSTATUS_PLAYING)) {
         InterlockedIncrement(&StopsWhilePlaying);
         const KnownBuffer *Known = FindBuffer(Self);
@@ -504,8 +616,20 @@ static HRESULT WINAPI Stop(IDirectSoundBuffer *Self) {
 
 typedef HRESULT (WINAPI *GetObjectInPathFunctionType)(IDirectSoundBuffer8 *, REFGUID, DWORD, REFGUID, void **);
 static GetObjectInPathFunctionType OriginalGetObjectInPath;
+static int EngineReverbOverEaxNow(void);
+static void *MakeEaxShim(IDirectSoundBuffer8 *Buffer);
 static HRESULT WINAPI GetObjectInPath(IDirectSoundBuffer8 *Self, REFGUID Class, DWORD Index, REFGUID Interface,
                                       void **Object) {
+    /* The game's own reverb under DSOAL: the effect was never placed (SetFX below answered it without asking
+       DirectSound), so the interface the game wants comes from an object that sends what is written to EAX. */
+    if (!InsideOurSetFX && Index == 0 && Class && Interface && Object &&
+        IsEqualGUID(Class, &I3DL2ReverbId) && IsEqualGUID(Interface, &I3DL2ReverbInterfaceId) &&
+        EngineReverbOverEaxNow()) {
+        void *Shim = MakeEaxShim(Self);
+        if (!Shim) return E_OUTOFMEMORY;
+        *Object = Shim;
+        return S_OK;
+    }
     if (CarryEngineReverb && !InsideOurSetFX && Class && Interface && Object &&
         IsEqualGUID(Class, &I3DL2ReverbId) && IsEqualGUID(Interface, &I3DL2ReverbInterfaceId)) {
         IDirectSoundFXWavesReverb *Waves = NULL;
@@ -689,6 +813,77 @@ static void AskDoor(const char *Where, void *Object) {
     Set->Methods->Release(Set);
 }
 
+/* The 3D listener: where the game says the player is listening from.
+ *
+ * Nothing about it had ever been measured. The engine's sound positions are known; this adds the other half so a
+ * log can say whether the origin the game gives is the player or the camera, and which way it faces. Read-only:
+ * every call is passed on untouched. Vtable slots of IDirectSound3DListener: 10 SetAllParameters, 11
+ * SetDistanceFactor, 12 SetDopplerFactor, 13 SetOrientation, 14 SetPosition, 15 SetRolloffFactor. The listener
+ * is updated every frame, so each kind of line is limited. */
+typedef HRESULT (WINAPI *ListenerPositionFunctionType)(IDirectSound3DListener *, D3DVALUE, D3DVALUE, D3DVALUE, DWORD);
+typedef HRESULT (WINAPI *ListenerOrientationFunctionType)(IDirectSound3DListener *, D3DVALUE, D3DVALUE, D3DVALUE,
+                                                          D3DVALUE, D3DVALUE, D3DVALUE, DWORD);
+typedef HRESULT (WINAPI *ListenerFactorFunctionType)(IDirectSound3DListener *, D3DVALUE, DWORD);
+typedef HRESULT (WINAPI *ListenerAllFunctionType)(IDirectSound3DListener *, LPCDS3DLISTENER, DWORD);
+static ListenerPositionFunctionType OriginalListenerPosition;
+static ListenerOrientationFunctionType OriginalListenerOrientation;
+static ListenerFactorFunctionType OriginalListenerDistanceFactor, OriginalListenerDopplerFactor, OriginalListenerRolloff;
+static ListenerAllFunctionType OriginalListenerAll;
+static volatile LONG ListenerPositionLines, ListenerOrientationLines, ListenerOtherLines, ListenerPositionCalls;
+static int ListenerHooked;
+
+static HRESULT WINAPI ListenerPosition(IDirectSound3DListener *Self, D3DVALUE X, D3DVALUE Y, D3DVALUE Z, DWORD Apply) {
+    const LONG Call = InterlockedIncrement(&ListenerPositionCalls);
+    /* The first few, then one in every 120 calls, so a long walk shows whether it moves. The first twenty are all spent
+     * on the menu, which is why the orientation is sampled the same way below. */
+    if (LogAudio && (Call <= 20 || Call % 120 == 0)) Log("[audio] listener position %.2f, %.2f, %.2f (call %ld, apply %lu)", X, Y, Z, (long)Call, (unsigned long)Apply);
+    return OriginalListenerPosition(Self, X, Y, Z, Apply);
+}
+static HRESULT WINAPI ListenerOrientation(IDirectSound3DListener *Self, D3DVALUE Fx, D3DVALUE Fy, D3DVALUE Fz,
+                                          D3DVALUE Ux, D3DVALUE Uy, D3DVALUE Uz, DWORD Apply) {
+    const LONG Turn = InterlockedIncrement(&ListenerOrientationLines);
+    if (LogAudio && (Turn <= 20 || Turn % 120 == 0))
+        Log("[audio] listener faces %.3f, %.3f, %.3f, up %.3f, %.3f, %.3f", Fx, Fy, Fz, Ux, Uy, Uz);
+    return OriginalListenerOrientation(Self, Fx, Fy, Fz, Ux, Uy, Uz, Apply);
+}
+static HRESULT WINAPI ListenerDistanceFactor(IDirectSound3DListener *Self, D3DVALUE Value, DWORD Apply) {
+    if (LogAudio && InterlockedIncrement(&ListenerOtherLines) <= 20) Log("[audio] listener distance factor %.4f", Value);
+    return OriginalListenerDistanceFactor(Self, Value, Apply);
+}
+static HRESULT WINAPI ListenerDopplerFactor(IDirectSound3DListener *Self, D3DVALUE Value, DWORD Apply) {
+    if (LogAudio && InterlockedIncrement(&ListenerOtherLines) <= 20) Log("[audio] listener doppler factor %.4f", Value);
+    return OriginalListenerDopplerFactor(Self, Value, Apply);
+}
+static HRESULT WINAPI ListenerRolloff(IDirectSound3DListener *Self, D3DVALUE Value, DWORD Apply) {
+    if (LogAudio && InterlockedIncrement(&ListenerOtherLines) <= 20) Log("[audio] listener rolloff factor %.4f", Value);
+    return OriginalListenerRolloff(Self, Value, Apply);
+}
+static HRESULT WINAPI ListenerAll(IDirectSound3DListener *Self, LPCDS3DLISTENER Parameters, DWORD Apply) {
+    if (LogAudio && Parameters && InterlockedIncrement(&ListenerOtherLines) <= 20)
+        Log("[audio] listener set whole: at %.2f, %.2f, %.2f, faces %.3f, %.3f, %.3f, distance factor %.4f, "
+            "doppler %.4f, rolloff %.4f", Parameters->vPosition.x, Parameters->vPosition.y, Parameters->vPosition.z,
+            Parameters->vOrientFront.x, Parameters->vOrientFront.y, Parameters->vOrientFront.z,
+            Parameters->flDistanceFactor, Parameters->flDopplerFactor, Parameters->flRolloffFactor);
+    return OriginalListenerAll(Self, Parameters, Apply);
+}
+static void WatchListener(IDirectSound3DListener *Ears) {
+    if (ListenerHooked) return;
+    DWORD *Vtable = *(DWORD **)Ears;
+    OriginalListenerAll = (ListenerAllFunctionType)Vtable[10];
+    OriginalListenerDistanceFactor = (ListenerFactorFunctionType)Vtable[11];
+    OriginalListenerDopplerFactor = (ListenerFactorFunctionType)Vtable[12];
+    OriginalListenerOrientation = (ListenerOrientationFunctionType)Vtable[13];
+    OriginalListenerPosition = (ListenerPositionFunctionType)Vtable[14];
+    OriginalListenerRolloff = (ListenerFactorFunctionType)Vtable[15];
+    ListenerHooked = WriteCode((DWORD)&Vtable[10], &(DWORD){ (DWORD)ListenerAll }, 4) &&
+                     WriteCode((DWORD)&Vtable[11], &(DWORD){ (DWORD)ListenerDistanceFactor }, 4) &&
+                     WriteCode((DWORD)&Vtable[12], &(DWORD){ (DWORD)ListenerDopplerFactor }, 4) &&
+                     WriteCode((DWORD)&Vtable[13], &(DWORD){ (DWORD)ListenerOrientation }, 4) &&
+                     WriteCode((DWORD)&Vtable[14], &(DWORD){ (DWORD)ListenerPosition }, 4) &&
+                     WriteCode((DWORD)&Vtable[15], &(DWORD){ (DWORD)ListenerRolloff }, 4);
+    Log("Audio: 3D listener watched (position, orientation, factors): %s", ListenerHooked ? "ok" : "FAILED");
+}
+
 /* The primary buffer, and the 3D listener that is reached from it: where the listener half of EAX lives. */
 static void ProbeEaxListener(IDirectSoundBuffer *Primary) {
     if (EaxProbedPrimary) return;
@@ -698,6 +893,7 @@ static void ProbeEaxListener(IDirectSoundBuffer *Primary) {
     IDirectSound3DListener *Ears = NULL;
     if (SUCCEEDED(IDirectSoundBuffer_QueryInterface(Primary, &EarsId, (void **)&Ears)) && Ears) {
         AskDoor("the 3D listener", Ears);
+        if (LogAudio) WatchListener(Ears);
         IDirectSound3DListener_Release(Ears);
     } else {
         Log("Audio: the primary buffer has no 3D listener to ask");
@@ -734,34 +930,33 @@ static void ProbeEax(IDirectSoundBuffer *Buffer) {
  * no EAX counterpart and is dropped. ulEnvironment is set to UNDEFINED so that no preset is applied over the
  * numbers that follow it - that is the one choice here that the header does not make for us, and it is the
  * first thing to question if a room comes out sounding like somewhere else. */
-static void ApplyEaxReverb(IDirectSoundBuffer *Buffer) {
-    if (!Reverb || !EaxListenerSettable || EaxGeneration == ReverbGeneration) return;
+static HRESULT PutEaxRoom(IDirectSoundBuffer *Buffer, const DSFXI3DL2Reverb *Asked, EaxListenerProperties *Sent) {
     KsPropertySet *Set = NULL;
-    if (FAILED(IDirectSoundBuffer_QueryInterface(Buffer, &PropertySetId, (void **)&Set)) || !Set) return;
+    if (FAILED(IDirectSoundBuffer_QueryInterface(Buffer, &PropertySetId, (void **)&Set)) || !Set) return E_NOINTERFACE;
 
     EaxListenerProperties Room;
     memset(&Room, 0, sizeof Room);
     Room.ulEnvironment         = EaxEnvironmentUndefined;
     Room.flEnvironmentSize     = 7.5f;
-    Room.flEnvironmentDiffusion = ReverbSettings.flDiffusion / 100.0f;   /* I3DL2 is a percentage, EAX is 0..1 */
-    Room.lRoom                 = ReverbSettings.lRoom;
-    Room.lRoomHF               = ReverbSettings.lRoomHF;
+    Room.flEnvironmentDiffusion = Asked->flDiffusion / 100.0f;   /* I3DL2 is a percentage, EAX is 0..1 */
+    Room.lRoom                 = Asked->lRoom;
+    Room.lRoomHF               = Asked->lRoomHF;
     Room.lRoomLF               = 0;
-    Room.flDecayTime           = ReverbSettings.flDecayTime;
-    Room.flDecayHFRatio        = ReverbSettings.flDecayHFRatio;
+    Room.flDecayTime           = Asked->flDecayTime;
+    Room.flDecayHFRatio        = Asked->flDecayHFRatio;
     Room.flDecayLFRatio        = 1.0f;
-    Room.lReflections          = ReverbSettings.lReflections;
-    Room.flReflectionsDelay    = ReverbSettings.flReflectionsDelay;
-    Room.lReverb               = ReverbSettings.lReverb;
-    Room.flReverbDelay         = ReverbSettings.flReverbDelay;
+    Room.lReflections          = Asked->lReflections;
+    Room.flReflectionsDelay    = Asked->flReflectionsDelay;
+    Room.lReverb               = Asked->lReverb;
+    Room.flReverbDelay         = Asked->flReverbDelay;
     Room.flEchoTime            = 0.25f;
     Room.flEchoDepth           = 0.0f;
     Room.flModulationTime      = 0.25f;
     Room.flModulationDepth     = 0.0f;
     Room.flAirAbsorptionHF     = -5.0f;
-    Room.flHFReference         = ReverbSettings.flHFReference;
+    Room.flHFReference         = Asked->flHFReference;
     Room.flLFReference         = 250.0f;
-    Room.flRoomRolloffFactor   = ReverbSettings.flRoomRolloffFactor;
+    Room.flRoomRolloffFactor   = Asked->flRoomRolloffFactor;
     Room.ulFlags               = EaxListenerDefaultFlags;
     /* Every field held to the EAX header's own limits, because one out-of-range number loses the whole call.
      *
@@ -795,6 +990,15 @@ static void ApplyEaxReverb(IDirectSoundBuffer *Buffer) {
     const HRESULT Result = Set->Methods->Set(Set, &Eax3ListenerId, EaxListenerAllParameters,
                                              NULL, 0, &Room, sizeof Room);
     Set->Methods->Release(Set);
+    if (Sent) *Sent = Room;
+    return Result;
+}
+
+static void ApplyEaxReverb(IDirectSoundBuffer *Buffer) {
+    if (!Reverb || !EaxListenerSettable || EaxGeneration == ReverbGeneration) return;
+    EaxListenerProperties Room;
+    const HRESULT Result = PutEaxRoom(Buffer, &ReverbSettings, &Room);
+    if (Result == E_NOINTERFACE) return;
     EaxGeneration = ReverbGeneration;
     if (SUCCEEDED(Result)) {
         EaxReverbPut = 1;
@@ -803,6 +1007,123 @@ static void ApplyEaxReverb(IDirectSoundBuffer *Buffer) {
     } else {
         Log("[audio] reverb refused by EAX 3.0: %s", ResultName(Result));
     }
+}
+
+/* ================================================================ The engine's own reverb, carried to EAX
+ *
+ * Ties That Bind (and The Suffering with [Audio] EngineReverb=1) asks for the I3DL2 reverb by itself: SetFX on the
+ * buffer, then GetObjectInPath for the effect's interface, then SetAllParameters with the level's Reverb Effect
+ * Template (SufferingTTB.exe+0x49740 and +0x49839). DSOAL refuses SetFX with DSERR_FXUNAVAILABLE and has no DMO
+ * effects at all, so under DSOAL every one of those calls fails and the levels' reverb is lost. DSOAL does offer
+ * EAX 3.0 on its buffers (see above), whose listener properties are the same nine numbers in the same units that
+ * the template holds. So, when the EAX listener can be set and RiotFix's own preset is off, the game's SetFX is
+ * answered "placed in software" without asking DirectSound, GetObjectInPath hands the game an object that looks like
+ * the I3DL2 effect, and what the game writes into it goes to the EAX listener through the conversion above.
+ *
+ * EAX is one room for every 3D sound at once, where the effect was one per buffer: the room of the last template
+ * written is the one that plays, and a template equal to the last one is not sent again. The sounds the game
+ * would have left dry (it asks for the effect by category) are not told apart: they take the room too. */
+static int EngineReverbOverEax = 1;       /* [Audio] EngineReverbThroughEax */
+static volatile LONG EngineReverbsToEax, EngineRoomsSent, EngineRoomLogLines;
+/* [Audio] EngineReverbBoost: millibels added to the room level the game asks for before it goes to EAX. The game asks
+ * for a quiet room (about -3200 mB once its ramp is over) and DSOAL plays it almost inaudibly; +2500 was heard in play and
+ * judged right. 0 = the game's own level. */
+static int EngineReverbBoost;
+/* [Debug] LogReverbWrites: one line for every write the game makes into the reverb, changed or not. */
+static int LogReverbWrites;
+static volatile LONG EngineWrites, EngineWriteLogLines;
+static DSFXI3DL2Reverb EngineRoomLast;
+static int EngineRoomKnown;
+
+static int EngineReverbOverEaxNow(void) { return EngineReverbOverEax && EaxListenerSettable && !Reverb; }
+
+typedef struct { const void *Vtable; volatile LONG References; IDirectSoundBuffer *Buffer; DSFXI3DL2Reverb Asked; } EaxShim;
+
+static void EaxShimApply(EaxShim *Shim) {
+    if (EngineRoomKnown && !memcmp(&EngineRoomLast, &Shim->Asked, sizeof Shim->Asked)) return;
+    EaxListenerProperties Room;
+    DSFXI3DL2Reverb Sent = Shim->Asked;
+    if (EngineReverbBoost) {
+        const long Boosted = (long)Sent.lRoom + EngineReverbBoost;
+        Sent.lRoom = Boosted > 0 ? 0 : (Boosted < -10000 ? -10000 : Boosted);
+    }
+    const HRESULT Result = PutEaxRoom(Shim->Buffer, &Sent, &Room);
+    if (Result == E_NOINTERFACE) return;
+    EngineRoomLast = Shim->Asked;
+    EngineRoomKnown = 1;
+    if (SUCCEEDED(Result)) { EaxReverbPut = 1; InterlockedIncrement(&EngineRoomsSent); }
+    if (LogRoom(EngineRoomLogLines, 300))
+        Log("[audio] the game's reverb, asked: room %ld, roomHF %ld, decay %.2f s, HF ratio %.2f, reflections %ld at"
+            " %.3f s, reverb %ld at %.3f s, diffusion %.0f, density %.0f, HF reference %.0f; sent as EAX 3.0 room %ld,"
+            " decay %.2f s: %s",
+            (long)Shim->Asked.lRoom, (long)Shim->Asked.lRoomHF, Shim->Asked.flDecayTime, Shim->Asked.flDecayHFRatio,
+            (long)Shim->Asked.lReflections, Shim->Asked.flReflectionsDelay, (long)Shim->Asked.lReverb,
+            Shim->Asked.flReverbDelay, Shim->Asked.flDiffusion, Shim->Asked.flDensity, Shim->Asked.flHFReference,
+            (long)Room.lRoom, Room.flDecayTime, SUCCEEDED(Result) ? "ok" : ResultName(Result));
+}
+static ULONG WINAPI EaxShimRelease(void *Self) {
+    EaxShim *Shim = (EaxShim *)Self;
+    const LONG Left = InterlockedDecrement(&Shim->References);
+    if (Left <= 0) { IDirectSoundBuffer_Release(Shim->Buffer); free(Shim); return 0; }
+    return (ULONG)Left;
+}
+static HRESULT WINAPI EaxShimSetAllParameters(void *Self, LPCDSFXI3DL2Reverb Settings) {
+    if (!Settings) return E_POINTER;
+    EaxShim *Shim = (EaxShim *)Self;
+    InterlockedIncrement(&EngineWrites);
+    if (LogReverbWrites && LogRoom(EngineWriteLogLines, 400)) {
+        /* Who wrote, into which buffer, what that buffer is doing, and whether the room differs from the last one. */
+        DWORD Chain[3]; CallChain(&Self, Chain, 3);
+        char Names[3][64];
+        for (int Index = 0; Index < 3; Index++) {
+            Names[Index][0] = 0;
+            if (Chain[Index]) AddressName(Chain[Index], Names[Index], sizeof Names[Index]);
+        }
+        const KnownBuffer *Known = FindBuffer(Shim->Buffer);
+        LONG Volume = 0;
+        IDirectSoundBuffer_GetVolume(Shim->Buffer, &Volume);
+        Log("[audio] reverb write: room %ld, roomHF %ld, decay %.2f s, %s; buffer %p (%lu ms, flags %08lx), its volume %ld,"
+            " %lu ms after play; by %s <- %s <- %s",
+            (long)Settings->lRoom, (long)Settings->lRoomHF, Settings->flDecayTime,
+            EngineRoomKnown && !memcmp(&EngineRoomLast, Settings, sizeof *Settings) ? "same as the last" : "different",
+            (void *)Shim->Buffer, Known ? (unsigned long)Known->Milliseconds : 0UL,
+            Known ? (unsigned long)Known->Flags : 0UL, Volume,
+            Known && Known->PlayedAt ? (unsigned long)(GetTickCount() - Known->PlayedAt) : 0UL,
+            Names[0][0] ? Names[0] : "-", Names[1][0] ? Names[1] : "-", Names[2][0] ? Names[2] : "-");
+    }
+    Shim->Asked = *Settings;
+    EaxShimApply(Shim);
+    return S_OK;
+}
+static HRESULT WINAPI EaxShimGetAllParameters(void *Self, LPDSFXI3DL2Reverb Settings) {
+    if (!Settings) return E_POINTER;
+    *Settings = ((EaxShim *)Self)->Asked;
+    return S_OK;
+}
+static HRESULT WINAPI EaxShimSetPreset(void *Self, DWORD Preset) {
+    static const DSFXI3DL2Reverb Known[] = {
+        { I3DL2_ENVIRONMENT_PRESET_GENERIC }, { I3DL2_ENVIRONMENT_PRESET_PADDEDCELL },
+        { I3DL2_ENVIRONMENT_PRESET_ROOM }, { I3DL2_ENVIRONMENT_PRESET_BATHROOM },
+    };
+    if (Preset >= sizeof Known / sizeof *Known) return E_INVALIDARG;
+    ((EaxShim *)Self)->Asked = Known[Preset];
+    EaxShimApply((EaxShim *)Self);
+    return S_OK;
+}
+/* The first, second, sixth, eighth and ninth slots do not touch anything past the reference count, which both shims
+ * keep in the same place, so the ones above are shared. */
+static const void *EaxShimVtable[] = {
+    (const void *)ShimQueryInterface, (const void *)ShimAddRef, (const void *)EaxShimRelease,
+    (const void *)EaxShimSetAllParameters, (const void *)EaxShimGetAllParameters,
+    (const void *)EaxShimSetPreset, (const void *)ShimGetPreset,
+    (const void *)ShimSetQuality, (const void *)ShimGetQuality,
+};
+static void *MakeEaxShim(IDirectSoundBuffer8 *Buffer) {
+    EaxShim *Shim = (EaxShim *)calloc(1, sizeof *Shim);
+    if (!Shim) return NULL;
+    Shim->Vtable = EaxShimVtable; Shim->References = 1; Shim->Buffer = (IDirectSoundBuffer *)Buffer;
+    IDirectSoundBuffer_AddRef(Shim->Buffer);
+    return Shim;
 }
 
 /* ================================================================ SetFX (the reverb) */
@@ -834,6 +1155,17 @@ static HRESULT WINAPI SetFX(IDirectSoundBuffer8 *Self, DWORD Count, LPDSEFFECTDE
     if (!InsideOurSetFX) {
         InterlockedIncrement(&EngineSetFXCalls);
         PrepareEffects();
+        /* The game's own reverb, carried to EAX: nothing to ask DirectSound, which has no effects under DSOAL. */
+        if (Count == 1 && Effects && IsEqualGUID(&Effects[0].guidDSFXClass, &I3DL2ReverbId) &&
+            EngineReverbOverEaxNow()) {
+            if (Results) Results[0] = DSFXR_LOCSOFTWARE;
+            InterlockedIncrement(&EffectsAsked);
+            InterlockedIncrement(&EngineReverbsToEax);
+            if (LogAudio && LogRoom(AudioLogLines, MaximumAudioLogLines))
+                Log("[audio] SetFX I3DL2 reverb on buffer %p asked by THE GAME ITSELF: answered here, the room goes "
+                    "through EAX 3.0", (void *)Self);
+            return S_OK;
+        }
         if (Effects && Count && Count <= Room) {
             int Changed = 0, Swapped = 0;
             AskedFlags = Effects[0].dwFlags;
@@ -961,7 +1293,7 @@ static HRESULT WINAPI Play(IDirectSoundBuffer *Self, DWORD Reserved, DWORD Prior
         }
     }
     KnownBuffer *Mine = FindBufferToChange(Self);
-    if (Mine) { Mine->Looping = (Flags & DSBPLAY_LOOPING) != 0; Mine->PlayedAt = GetTickCount(); }
+    if (Mine) { Mine->Looping = (Flags & DSBPLAY_LOOPING) != 0; Mine->PlayedAt = GetTickCount(); Mine->StatusPolls = 0; Mine->StatusLogged = 0; Mine->PositionPolls = 0; }
     /* Before it starts, not after: by now the engine has finished setting the buffer up, so a 3D sound still sitting
      * at DirectSound's defaults is one it never meant to place, and it would be inaudible if it started that way. */
     CheckPlacement(Self, Mine ? Mine->Flags : 0);
@@ -1035,7 +1367,11 @@ static HRESULT WINAPI SetMaxDistance(IDirectSound3DBuffer *Self, D3DVALUE Distan
     return OriginalSetMaxDistance(Self, Distance, Apply);
 }
 static HRESULT WINAPI Set3DPosition(IDirectSound3DBuffer *Self, D3DVALUE X, D3DVALUE Y, D3DVALUE Z, DWORD Apply) {
-    if (LogAudio && InterlockedIncrement(&Place3DLogLines) <= 60) Log("[audio] 3d position %.2f, %.2f, %.2f", X, Y, Z);
+    /* The first sixty were all spent in the menu in the last measurement, so after them one in every 50 is kept. */
+    static volatile LONG PositionCalls;
+    const LONG Placed = InterlockedIncrement(&PositionCalls);
+    if (LogAudio && (InterlockedIncrement(&Place3DLogLines) <= 60 || Placed % 50 == 0))
+        Log("[audio] 3d position %.2f, %.2f, %.2f", X, Y, Z);
     return OriginalSet3DPosition(Self, X, Y, Z, Apply);
 }
 static HRESULT WINAPI Set3DAll(IDirectSound3DBuffer *Self, LPCDS3DBUFFER Parameters, DWORD Apply) {
@@ -1120,12 +1456,12 @@ static FourArgumentFunctionType OriginalFirstRequest;
 static SixArgumentFunctionType OriginalSecondRequest, OriginalThirdRequest;
 static volatile LONG PlayRequests;
 
-static void LogPlayRequest(const char *Which, int Result, const DWORD *Arguments, int Count) {
+static void LogPlayRequest(int Which, int Result, const DWORD *Arguments, int Count) {
     char Text[128]; int Place = 0;
     for (int Index = 0; Index < Count && Place < (int)sizeof Text - 10; Index++)
         Place += sprintf(Text + Place, Index ? " %08lx" : "%08lx", (unsigned long)Arguments[Index]);
-    Log("[audio] request %ld: the engine asked %s for a sound (%s) -> %d",
-        InterlockedIncrement(&PlayRequests), Which, Text, Result);
+    Log("[audio] request %ld: the engine asked +0x%02X for a sound (%s) -> %d",
+        InterlockedIncrement(&PlayRequests), (unsigned)Which, Text, Result);
 }
 /* Every request carries a pointer as its second argument, and the refusals cluster on it perfectly: across two
    sessions, 79 and 60 distinct values, not one of them both played and refused. So what the engine refuses is
@@ -1179,28 +1515,33 @@ static int ThisCall FirstRequest(void *Self, DWORD A1, DWORD A2, DWORD A3, DWORD
     if (Limit && AudibleDistance > 0.0f) *Limit = AudibleDistance * AudibleDistance;
     const int Result = OriginalFirstRequest(Self, A1, A2, A3, A4);
     if (Limit && AudibleDistance > 0.0f) *Limit = Kept;
+    if (!LogAllSounds) return Result;   /* installed only to apply the limit: nothing to report */
     const DWORD Arguments[4] = { A1, A2, A3, A4 };
-    LogPlayRequest("+0xA0", Result, Arguments, 4);
+    LogPlayRequest((int)A->PlayRequestSlots[0], Result, Arguments, 4);
     if (A1) ReportEmitter(A2, A1, Result != 0);
-    if (!Result && A1 && LogAllSounds) ReportRefusal(Self, A1);
+    if (!Result && A1) ReportRefusal(Self, A1);
     return Result;
 }
 static int ThisCall SecondRequest(void *Self, DWORD A1, DWORD A2, DWORD A3, DWORD A4, DWORD A5, DWORD A6) {
     const int Result = OriginalSecondRequest(Self, A1, A2, A3, A4, A5, A6);
     const DWORD Arguments[6] = { A1, A2, A3, A4, A5, A6 };
-    LogPlayRequest("+0xA4", Result, Arguments, 6);
+    LogPlayRequest((int)A->PlayRequestSlots[1], Result, Arguments, 6);
     return Result;
 }
 static int ThisCall ThirdRequest(void *Self, DWORD A1, DWORD A2, DWORD A3, DWORD A4, DWORD A5, DWORD A6) {
     const int Result = OriginalThirdRequest(Self, A1, A2, A3, A4, A5, A6);
     const DWORD Arguments[6] = { A1, A2, A3, A4, A5, A6 };
-    LogPlayRequest("+0xA8", Result, Arguments, 6);
+    LogPlayRequest((int)A->PlayRequestSlots[2], Result, Arguments, 6);
     return Result;
 }
 static void WatchPlayRequests(const DWORD *Vtable) {
-    if (!LogAllSounds) return;
+    /* The first method is also where [Audio] AudibleDistance is applied, so it is hooked whenever that is wanted,
+     * with or without [Debug] LogAllSounds. Until this check the hook came only with LogAllSounds, and the limit
+     * was never raised in a normal run although the log said it was. */
+    const int WantsLimit = AudibleDistance > 0.0f && A->AudibleDistanceSquared;
+    if (!LogAllSounds && !WantsLimit) return;
     if (!A->PlayRequestSlots[0]) {
-        Log("Audio: the engine's play requests are not watched (the methods are not known for this game)");
+        if (LogAllSounds) Log("Audio: the engine's play requests are not watched (the methods are not known for this game)");
         return;
     }
     static void *const Ours[3] = { (void *)FirstRequest, (void *)SecondRequest, (void *)ThirdRequest };
@@ -1209,7 +1550,7 @@ static void WatchPlayRequests(const DWORD *Vtable) {
     int Done = 0;
     for (int Index = 0; Index < 3; ++Index) {
         const DWORD Offset = A->PlayRequestSlots[Index];
-        if (!Offset) continue;
+        if (!Offset || (!LogAllSounds && Index != 0)) continue;
         /* The method must still be the one these argument counts were measured from, or the hook would call it
            with the wrong number and take the game down with it. */
         if (Vtable[Offset / 4] != A->PlayRequestMethods[Index]) {
@@ -1220,7 +1561,8 @@ static void WatchPlayRequests(const DWORD *Vtable) {
         *Keep[Index] = (void *)Vtable[Offset / 4];
         Done += WriteCode((DWORD)&Vtable[Offset / 4], &Ours[Index], 4);
     }
-    Log("Audio: the engine's play requests watched: %d/3 methods", Done);
+    if (LogAllSounds) Log("Audio: the engine's play requests watched: %d/3 methods", Done);
+    else Log("Audio: the play request method hooked to raise the audible distance: %s", Done ? "ok" : "FAILED");
 }
 
 static void ReportEffectGate(void) {
@@ -1312,6 +1654,7 @@ static HRESULT WINAPI CreateSoundBuffer(IDirectSound8 *Self, LPCDSBUFFERDESC Des
             OriginalPlay = (PlayFunctionType)Vtable[12];
             OriginalGetObjectInPath = (GetObjectInPathFunctionType)Vtable[23];
             OriginalStop = (StopFunctionType)Vtable[18];
+            OriginalGetStatus = (GetStatusFunctionType)Vtable[9];
             OriginalSetVolume = (SetVolumeFunctionType)Vtable[15];
             SetFXHooked = WriteCode((DWORD)&Vtable[21], &(DWORD){ (DWORD)SetFX }, 4) &&
                           WriteCode((DWORD)&Vtable[12], &(DWORD){ (DWORD)Play }, 4) &&
@@ -1320,6 +1663,16 @@ static HRESULT WINAPI CreateSoundBuffer(IDirectSound8 *Self, LPCDSBUFFERDESC Des
                           WriteCode((DWORD)&Vtable[18], &(DWORD){ (DWORD)Stop }, 4);
             Log("Audio: buffer methods watched (SetFX, Play, Stop, SetVolume, GetObjectInPath): %s",
                 SetFXHooked ? "ok" : "FAILED");
+            if (SetFXHooked && LogStatus) {
+                GameModule = GetModuleHandleA(NULL);
+                OriginalGetCurrentPosition = (GetCurrentPositionFunctionType)Vtable[4];
+                OriginalRelease = (ReleaseFunctionType)Vtable[2];
+                Log("Audio: GetStatus, GetCurrentPosition and Release watched on sounds of %lu ms or more ([Debug] LogStatus): %s",
+                    (unsigned long)StatusMinimum,
+                    WriteCode((DWORD)&Vtable[9], &(DWORD){ (DWORD)GetStatusWatched }, 4) &&
+                    WriteCode((DWORD)&Vtable[4], &(DWORD){ (DWORD)GetCurrentPositionWatched }, 4) &&
+                    WriteCode((DWORD)&Vtable[2], &(DWORD){ (DWORD)ReleaseWatched }, 4) ? "ok" : "FAILED");
+            }
             IDirectSoundBuffer8_Release(Eight);
         }
     }
@@ -1383,6 +1736,8 @@ void RiotAudioReport(void) {
     else if (Reverb) Log("Audio: reverb put on %ld sounds, refused on %ld", ReverbsPut, ReverbsFailed);
     if (EngineReverbsCarried) Log("Audio: the game's own reverb carried to the Waves effect on %ld sounds",
                                   EngineReverbsCarried);
+    if (EngineReverbsToEax) Log("Audio: the game's own reverb went through EAX 3.0: %ld sounds asked for it, %ld"
+                                " different rooms sent, %ld writes in all", EngineReverbsToEax, EngineRoomsSent, EngineWrites);
     if (PlaysAsked) Log("Audio: %ld sounds asked to play, %ld of those calls failed", PlaysAsked, PlaysFailed);
     if (PlaysAsked) Log("Audio: %ld of those were told to play while already playing; %ld playing sounds were"
                         " stopped, %ld of them one-shots (the rest were loops ending normally)",
@@ -1405,6 +1760,69 @@ void RiotAudioReport(void) {
 static void WatchSoundOwners(void);         /* defined at the end of this file */
 static void WatchSoundStopRequests(void);   /* defined at the end of this file */
 
+/* ================================================================ [Audio] FixVoiceEndDelay (Ties That Bind)
+ *
+ * With "Use 3D Sound Buffers" on, the game gives each sound a second buffer (the object's field +0xC4) and, from that
+ * moment, FUN_00441890 - the test that says whether a sound is still alive - keeps a timed sound alive 0.5 s past its
+ * end: it calls the object's slot 2 (FUN_00449AD0, which only answers "is +0xC4 set"), and when it is, subtracts
+ * DAT_005E62E0 (0.5f) from the elapsed time before comparing it with the duration. The dialogue queue only moves on
+ * once the sound is gone, so every voice waited half a second for the next. With the box off there is no second
+ * buffer, the answer is no, and the sound ends on time.
+ *
+ * The fix makes that test always take the "no second buffer" branch: the conditional jump after the slot 2 call
+ * (JZ, 0x74) becomes an unconditional one (JMP, 0xEB) to the same target, so the 0.5 s is never taken off. The bytes
+ * are checked first, and nothing is touched if they are not the expected ones. Nothing else uses that jump. */
+static int FixVoiceEndDelay = 1;
+static void FixVoiceEndDelayNow(void) {
+    static int Done;
+    if (Done || !FixVoiceEndDelay || CurrentGame != GameTTB) return;
+    Done = 1;
+    static const BYTE Expected[] = { 0x74, 0x31, 0xD8, 0x25, 0xE0, 0x62, 0x5E, 0x00 };   /* jz +0x31 / fsub [5E62E0] */
+    static const BYTE Jump[] = { 0xEB };
+    if (!BytesAre(0x441971, Expected, sizeof Expected)) {
+        Log("Audio.FixVoiceEndDelay: the code at SufferingTTB.exe+0x41971 is not the one expected, so voices may "
+            "still wait half a second with 3D sound buffers on");
+        return;
+    }
+    Log("Audio: a sound with a second 3D buffer no longer lives 0.5 s past its end (voices follow each other on "
+        "time): %s", WriteCode(0x441971, Jump, sizeof Jump) ? "ok" : "FAILED");
+}
+
+/* ================================================================ [Audio] FixSoundTailHold (Ties That Bind)
+ *
+ * The second buffer of a 3D sound (the object's field +0xC4) comes with a countdown, [+0x108], that the per-frame
+ * update (slot 9, FUN_004498D0) lowers by the frame time, and only while that buffer exists. When a sound reaches its
+ * end the engine calls the object's slot 12 (FUN_00448E90, "stop and release"): it stops the dry buffer and then,
+ * if the countdown is still above zero and the call is not forced, it leaves WITHOUT releasing anything (0x448F11
+ * jumps to the release only when the countdown is zero or less; 0x448F15 jumps only when the call is forced). The
+ * object is therefore kept until the countdown runs out, about 2.5 s after the sound began, whatever its length: the
+ * log shows the first Stop at the end of the audio, nothing else, and then the second Stop and both Releases at
+ * 2484 ms after Play. The dialogue queue and the scripts wait for the object to go, so every short sound made the
+ * next one wait. Sounds of 2.5 s or more already have the countdown at zero when they end. With the box off there is
+ * no second buffer, the countdown is zero, and the object is released at once.
+ *
+ * The fix makes the second test always release: the conditional jump at 0x448F15 (JNZ, 0x75) becomes an unconditional
+ * one (JMP, 0xEB) to the same target (0x448F2A, the call of FUN_00448980 that releases both buffers), which is what
+ * the game already does when the countdown is zero. The bytes are checked first, and nothing is touched if they are
+ * not the expected ones. The engine's own effect on that buffer never worked (its SetFX fails, see the log), and the
+ * reverb of the 3D sound is the sound card's, which keeps its own tail after the source stops. */
+static int FixSoundTailHold = 1;
+static void FixSoundTailHoldNow(void) {
+    static int Done;
+    if (Done || !FixSoundTailHold || CurrentGame != GameTTB) return;
+    Done = 1;
+    static const BYTE Test[] = { 0xF6, 0xC4, 0x41, 0x75, 0x17, 0x85, 0xDB, 0x75, 0x13 };   /* test ah,41 / jnz / test ebx,ebx / jnz */
+    static const BYTE Target[] = { 0x8B, 0xCE, 0xE8 };                                     /* mov ecx,esi / call FUN_00448980 */
+    static const BYTE Jump[] = { 0xEB };
+    if (!BytesAre(0x448F0E, Test, sizeof Test) || !BytesAre(0x448F2A, Target, sizeof Target)) {
+        Log("Audio.FixSoundTailHold: the code at SufferingTTB.exe+0x48F0E is not the one expected, so short sounds may "
+            "still wait 2.5 s to go with 3D sound buffers on");
+        return;
+    }
+    Log("Audio: a sound with a second 3D buffer is released when it ends, not 2.5 s later (sounds and moans follow "
+        "each other on time): %s", WriteCode(0x448F15, Jump, sizeof Jump) ? "ok" : "FAILED");
+}
+
 void RiotAudioApply(void) {
     if (CurrentGame == GameUnknown) return;
     A = &Addresses[CurrentGame];
@@ -1414,13 +1832,26 @@ void RiotAudioApply(void) {
         Log("Audio.AudibleDistance=%g is invalid (use 1000 to 1000000000, or 0)", AudibleDistance);
         AudibleDistance = 0.0f;
     }
-    if (AudibleDistance > 0.0f) Log("Audio: a sound is played up to %g units away (the engine's own limit is about 102400)", AudibleDistance);
+    if (AudibleDistance > 0.0f && A->AudibleDistanceSquared)
+        Log("Audio: a sound is played up to %g units away (the engine's own limit is about 102400)", AudibleDistance);
+    else if (AudibleDistance > 0.0f)
+        Log("Audio.AudibleDistance: not available in this game yet (its limit has not been found)");
     FixUnplacedSounds = IniInt("Audio", "FixUnplacedSounds", 1);
+    FixVoiceEndDelay = IniInt("Audio", "FixVoiceEndDelay", 1);
+    FixVoiceEndDelayNow();
+    FixSoundTailHold = IniInt("Audio", "FixSoundTailHold", 1);
+    FixSoundTailHoldNow();
     LogAllSounds = IniInt("Debug", "LogAllSounds", 0);
+    LogStatus = IniInt("Debug", "LogStatus", 0);
+    StatusMinimum = (DWORD)IniInt("Debug", "LogStatusMinimum", 1500);
     if (LogAllSounds && !LogAudio) { LogAudio = 1; Log("Audio: LogAllSounds needs LogAudio: turned it on"); }
     if (LogAllSounds) Log("Audio: every sound of the session is logged (no line limits)");
     SoftwareBuffers = IniInt("Audio", "SoftwareBuffers", 1);
     CarryEngineReverb = IniInt("Audio", "CarryEngineReverb", 1);
+    EngineReverbOverEax = IniInt("Audio", "EngineReverbThroughEax", 1);
+    EngineReverbBoost = IniInt("Audio", "EngineReverbBoost", 2500);
+    LogReverbWrites = IniInt("Debug", "LogReverbWrites", 0);
+    if (EngineReverbBoost) Log("Audio: the game's reverb level is raised by %d mB before it goes to EAX ([Audio] EngineReverbBoost)", EngineReverbBoost);
     /* [Debug] WatchSound takes the sizes of up to eight sounds, separated by commas. */
     char Sizes[128]; GetPrivateProfileStringA("Debug", "WatchSound", "", Sizes, sizeof Sizes, IniPath);
     for (const char *At = Sizes; *At && WatchSoundCount < 8; ) {

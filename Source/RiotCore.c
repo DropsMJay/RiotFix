@@ -63,10 +63,16 @@ void LogClose(void) {
     if (LogFile) { fclose(LogFile); LogFile = NULL; }
 }
 
+/* [Debug] LogTime=1: every line starts with the milliseconds since the first line, so a pause the player hears can be
+ * measured in the log instead of guessed (the log has no other clock). Read once, the first time the .ini is known. */
 void Log(const char *Format, ...) {
+    static int Stamped = -1;
+    static DWORD Start;
+    if (Stamped < 0 && IniPath[0]) { Stamped = GetPrivateProfileIntA("Debug", "LogTime", 0, IniPath) != 0; Start = GetTickCount(); }
     EnterCriticalSection(&LogLock);
     FILE *File = LogFile ? LogFile : fopen(LogPath, "a");
     if (File) {
+        if (Stamped > 0) fprintf(File, "%7lu ", (unsigned long)(GetTickCount() - Start));
         va_list Arguments; va_start(Arguments, Format); vfprintf(File, Format, Arguments); va_end(Arguments);
         fputc('\n', File); fflush(File);
         if (File != LogFile) fclose(File);
@@ -182,6 +188,11 @@ void AddressName(DWORD Address, char *Out, size_t Size) {
  * Moving a key between sections is not free: the reader looks in one place, and a key that moved without the
  * reader moving with it reads as absent and takes its default. MenuExtras defaults to 1 and was set to 1, so
  * nothing would have looked wrong, which is the kind of silence worth avoiding. */
+int IniWriteInt(const char *Section, const char *Key, int Value) {
+    char Text[16]; snprintf(Text, sizeof Text, "%d", Value);
+    return WritePrivateProfileStringA(Section, Key, Text, IniPath) != 0;
+}
+
 int IniTestInt(const char *Section, const char *Key, int Default) {
     if (IniInt("Testing", Key, 0) == IniInt("Testing", Key, 1)) return IniInt("Testing", Key, 0);
     return IniInt(Section, Key, Default);

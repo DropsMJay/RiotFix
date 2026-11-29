@@ -28,6 +28,7 @@
 #include "RiotInput.h"
 #include <math.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 typedef struct {
@@ -247,9 +248,100 @@ void RiotAccessibilityRead(void) {
     if (InterfaceScale != 1.0f) Log("Interface size x%g (HUD and mouse cursor)", InterfaceScale);
 }
 
+/* ================================================================ Watching fonts load ([Debug] LogFonts)
+ *
+ * A font is a .fdu chunk read by SUFFERING.EXE+0x488F90, which has exactly one caller, 0x4894F9, so a redirected
+ * call site covers the whole of it. What the loader builds, read out of its own code:
+ *
+ *   +0x04  the resource id            +0x1C  the line height, the only number the drawing uses
+ *   +0x224 the texture references, one dword each (index | package << 16), count at +0x228 and +0x22C
+ *   +0x230 the line table, 4 bytes each (y, height), count at +0x234 and +0x238
+ *   +0x23C the glyph records, 14 bytes each - a chaining pointer and then the file's ten bytes - count at +0x240
+ *   +0x24  128 buckets, the glyph for a character found at (character * 3) & 0x7F and then along the chain
+ *
+ * The glyphs arrive in groups: a dword of how many groups, then a pair of words per group, a platform tag and a
+ * count. Tag zero is taken by every build; any other must match the word the build keeps at 0x5C6E9C, and a group
+ * that does not match is skipped. So a font can carry glyphs meant for one platform only - which is how the
+ * console's button icons travelled - and a PC build will pass over them.
+ *
+ * This logs what came out, once per font. Without it a font that fails to load is silent: the game simply draws
+ * no text, and a black screen is all there is to go on. */
+#define FontLoadEntry 0x488F90
+#define FontLoadCall  0x4894F9
+#define FontLineHeight    0x1C
+#define FontTextures      0x224
+#define FontTextureCount  0x22C
+#define FontLines         0x230
+#define FontLineCount     0x238
+#define FontGlyphs        0x23C
+#define FontGlyphCount    0x240
+#define FontGlyphBuckets  0x24
+
+typedef int (ThisCall *FontLoadFunctionType)(void *Font, void *Stream);
+static FontLoadFunctionType OriginalFontLoad;
+static int LogFonts;
+
+static int FontReadable(const void *At, size_t Size) {
+    MEMORY_BASIC_INFORMATION Info;
+    if (!At || !VirtualQuery(At, &Info, sizeof Info) || Info.State != MEM_COMMIT) return 0;
+    if (Info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return 0;
+    return (size_t)((const char *)Info.BaseAddress + Info.RegionSize - (const char *)At) >= Size;
+}
+
+/* Asked the way the drawing asks it, so the answer is the one that matters. */
+static int FontHasGlyph(const char *Font, unsigned Code) {
+    DWORD Node = ((const DWORD *)(Font + FontGlyphBuckets))[(Code * 3) & 0x7F];
+    for (int Step = 0; Node && Step < 512; Step++) {
+        if (!FontReadable((const void *)Node, 6)) return -1;
+        if (*(const unsigned short *)(Node + 4) == (unsigned short)Code) return 1;
+        Node = *(const DWORD *)Node;
+    }
+    return 0;
+}
+
+static int ThisCall WatchedFontLoad(void *Font, void *Stream) {
+    const int Result = OriginalFontLoad(Font, Stream);
+    const char *const F = (const char *)Font;
+    if (!FontReadable(F, FontGlyphCount + 4)) { Log("[font] a font loaded but cannot be read at %p", Font); return Result; }
+
+    char Pages[160]; int At = 0;
+    const DWORD *const Refs = *(const DWORD *const *)(F + FontTextures);
+    const DWORD PageCount = *(const DWORD *)(F + FontTextureCount);
+    for (DWORD Index = 0; Index < PageCount && At + 16 < (int)sizeof Pages; Index++) {
+        if (!FontReadable(Refs + Index, 4)) break;
+        At += snprintf(Pages + At, sizeof Pages - (size_t)At, "%s%lu_%04lx", At ? " " : "",
+                       (unsigned long)(Refs[Index] >> 16), (unsigned long)(Refs[Index] & 0xFFFF));
+    }
+    Pages[At ? At : 0] = 0;
+
+    Log("[font] resource %08lX: line height %lu, %lu glyph(s), %lu line(s), %lu page(s) %s",
+        (unsigned long)*(const DWORD *)(F + 4), (unsigned long)*(const DWORD *)(F + FontLineHeight),
+        (unsigned long)*(const DWORD *)(F + FontGlyphCount), (unsigned long)*(const DWORD *)(F + FontLineCount),
+        (unsigned long)PageCount, Pages);
+
+    static const unsigned Buttons[] = { 0xE00E, 0xE00F, 0xE010, 0xE011, 0xE016, 0xE017, 0xE101 };
+    char Found[96]; At = 0;
+    for (size_t Index = 0; Index < sizeof Buttons / sizeof *Buttons; Index++) {
+        const int Has = FontHasGlyph(F, Buttons[Index]);
+        At += snprintf(Found + At, sizeof Found - (size_t)At, "%s%04X=%s", At ? " " : "", Buttons[Index],
+                       Has > 0 ? "yes" : Has == 0 ? "no" : "?");
+    }
+    Log("[font]   button glyphs %s", Found);
+    return Result;
+}
+
+static void WatchFontLoading(void) {
+    if (!LogFonts) return;
+    if (CurrentGame != GamePIH) { Log("Font loading watch: only The Suffering has an address for it yet ([Debug] LogFonts)"); return; }
+    OriginalFontLoad = (FontLoadFunctionType)FontLoadEntry;
+    Log("Font loading watched (every font says what it carries): %s",
+        RedirectCall(FontLoadCall, FontLoadEntry, (DWORD)WatchedFontLoad) ? "ok" : "FAILED (unexpected call site)");
+}
+
 void RiotAccessibilityApply(void) {
     if (CurrentGame == GameUnknown) return;
     A = &Addresses[CurrentGame];
+    LogFonts = IniInt("Debug", "LogFonts", 0);
 
     if (IniInt("Accessibility", "Outline", 1)) {
         TextOutlineSize = IniFloat("Accessibility", "OutlineSize", 2.0f);
@@ -273,4 +365,6 @@ void RiotAccessibilityApply(void) {
     /* The cursor is always placed by RiotFix: the game draws its texture at its 480-line size whatever the screen is. */
     RiotNeedScreenManager();
     Log("Mouse cursor size (screen height / 480 x %g): %s", InterfaceScale, HookCursor() ? "ok" : "FAILED (unexpected vtable)");
+
+    WatchFontLoading();
 }

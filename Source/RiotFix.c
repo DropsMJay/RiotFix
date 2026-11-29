@@ -15,6 +15,7 @@
  *   RiotDisplay      game window, video modes, message loops
  *   RiotInput        mouse timing, menu cursor input
  *   RiotTiming       threads, locks, frame timing
+ *   RiotTexture      texture loading
  *   RiotDiagnostics  crash log, minidump, memory report
  *
  * Build: see Build.sh
@@ -31,6 +32,12 @@
 #include "RiotPad.h"
 #include "RiotWindow.h"
 #include "RiotAudio.h"
+#include "RiotTexture.h"
+#include "RiotButtons.h"
+#include "RiotAimAssist.h"
+#include "RiotGui.h"
+#include "RiotFiles.h"
+#include "RiotTrap.h"
 #include "RiotSdl.h"
 #include "RiotTiming.h"
 #include "RiotDiagnostics.h"
@@ -117,10 +124,16 @@ static void Start(HINSTANCE Instance) {
         RiotWindowApply();
         RiotAudioApply();
         RiotSdlApply();
+        RiotAimAssistApply();   /* before the timing module, whose frame hook runs what is registered */
+        RiotGuiApply();         /* after the display module, so that the device hooks chain onto its refresh-rate ones */
         RiotTimingApply();
+        RiotTextureApply();
+        RiotButtonsApply();   /* after the texture module, whose reader it hands the atlas to */
+        RiotFilesApply();     /* a diagnostic: it only writes to the log */
     }
 
     RiotDiagnosticsApply();
+    RiotTrapApply();   /* after the crash diagnostics: the last handler added is called first, and this one must not be seen by theirs */
     LogClose();
 }
 
