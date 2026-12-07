@@ -2,9 +2,11 @@
 
 Runtime fixes and improvements for **The Suffering** (2004) and **The Suffering: Ties That Bind** (2005), PC versions (addresses checked against the GOG executables).
 
-RiotFix is a `dinput8.dll` proxy (or `.asi` plugin) that patches the game in memory at start-up. **No game file is changed.** Every patch checks the original bytes before touching anything, and anything that does not match is skipped and reported in `RiotFix.log`. One file works for both games.
+RiotFix is a `dinput8.dll` proxy (or `.asi` plugin) that patches the game in memory at start-up. **No game file is changed.** Every patch checks the original bytes before touching anything, and anything that does not match is skipped and written to `RiotFix.log`. To undo everything, delete the files you copied.
 
-> Current version: **0.6.38f** (work in progress — feedback welcome, see [Testing](#testing)).
+It comes with **RiotFix Launcher**, a small window that edits the settings, starts the game and checks whether the executable can use 4 GB of memory.
+
+> Work in progress: feedback welcome, see [Testing](#testing). Features marked *experimental* have not been tried in play by many people yet.
 
 ## Installation
 
@@ -14,9 +16,13 @@ RiotFix is a `dinput8.dll` proxy (or `.asi` plugin) that patches the game in mem
 
 Do not use both at the same time, and do not overwrite an existing `dinput8.dll` (it may be the `.asi` loader itself).
 
-Every run writes `RiotFix.log` next to the plugin. To undo everything, delete the files you copied.
-
 Copy `SDL3.dll` beside it too: controllers are read through SDL3. Without it RiotFix still works, with no controller.
+
+Copy `RiotFixLauncher.exe` into the game folder as well, if you want the launcher.
+
+Use the `RiotFix.ini` of the game you have: the package carries `RiotFix.PIH.ini` (The Suffering) and `RiotFix.TTB.ini` (Ties That Bind), the recommended settings of each. Copy the one you need over `RiotFix.ini`. **An older `RiotFix.ini` is not read any more** (every setting now starts with a letter for its type, and the old names are gone): replace it with the new one.
+
+Every run writes `RiotFix.log` next to the plugin.
 
 All options live in `RiotFix.ini`; each one is documented there. `0` / `1` turn a fix off / on.
 
@@ -28,42 +34,66 @@ key, so one that misbehaves on a given machine can be turned off by adding that 
 `[Sdl]` Enable. `[Audio]` Voices / iThreeDimensionalVoices (64 / 32) and fAudibleDistance (1000000) are fixed the same
 way; `0` gives the game's own value back.
 
+## RiotFix Launcher (experimental)
+
+`RiotFixLauncher.exe` sits in the game's folder and works for both games.
+
+- A tab for each section of `RiotFix.ini`, with the comment of each setting under the list. Switches are check boxes, and settings with a few values are drop-down lists: the refresh rates and anti-aliasing levels your screen and card offer, the sound devices Windows lists, the reverb environments, the controller layouts. Numbers come with suggested values (field of view, frame rate 30 / 45 / 60 / 90 / 120, dead zone...), and "Other value..." lets you type any number.
+- **Resolution and Windowed** (The Suffering): the game's own saved settings, from the list of sizes your screen offers.
+- **Colour** settings (the text outline) open the Windows colour picker.
+- **Memory:** it reads the *Large Address Aware* flag of the game's executable and says whether the game can use 2 GB or 4 GB. If the flag is off, it offers to turn it on, keeping a copy of the original as `<exe>.orig` first. On 32-bit Windows the flag only helps with the 3 GB boot option.
+- Save changes only the lines you changed in `RiotFix.ini` (everything else, comments included, stays as it was) and keeps `RiotFix.ini.bak`. *Save and play* starts the game.
+- It never checks for updates and sends nothing anywhere.
+
+More in `Docs/Launcher.md`.
+
 ## Features and fixes
 
 ### Widescreen (`[Video]`)
 - **Hor+ field of view:** wide screens show more at the sides instead of cutting the top and bottom. Cutscenes keep the game's own framing.
-- **`fTPFOV` / `fFPFOV`:** set the horizontal field of view in degrees for any resolution, with `iWidescreen=1` (first-person option: Ties That Bind only for now). The ini lists the games' own angles (67° in The Suffering; 69° and 79° in Ties That Bind, on a 4:3 screen) and how `Enable` widens them, so you can pick a number or keep the original framing.
-- **HUD kept at its original proportions (`iOriginalHUDPos`)** and anchored to its side of the screen (left, centre, right) instead of being stretched; each string of text keeps one anchor so it is never split.
-- **Menus in a centred 4:3 box**, loading screens included.
-- **HUD stays at the sides behind the pause menu** (only the menu goes into the 4:3 box).
-- **Ties That Bind interface scene** (health bar, ammunition, weapon panel) anchored per element, also while paused.
-- **`iFixInventoryIcons`** (The Suffering): the 3D weapon icons in the inventory were placed with the wrong camera angles, so they landed beside their square and got hidden behind the scenery (a bug of the original game at any resolution). They now sit inside their square, follow the HUD layout and no longer disappear behind objects; inventory cells slide as one piece.
-- **`iOriginalCutsceneFraming`:** cutscenes keep the field of view they were framed with instead of showing more at the sides (what a wide screen loses is the top and bottom, where the cutscene's black bars already are).
-- **`iCinematicBlackBars`:** keep or remove the black bars of cutscenes.
+- **`fTPFOV` / `fFPFOV`:** set the horizontal field of view in degrees for any resolution, with `iWidescreen=1` (first-person option: Ties That Bind only). The ini lists the games' own angles for each screen shape.
+- **HUD kept at its original proportions (`iOriginalHUDPos`)** and anchored to its side of the screen instead of being stretched; menus sit in a centred 4:3 box, loading screens included. It also works with `iWidescreen=0`.
+- **HUD stays at the sides behind the pause menu**, and the Ties That Bind health bar, ammunition and weapon panel are placed per element.
+- **`iFixInventoryIcons`** (The Suffering): the 3D weapon icons in the inventory landed beside their square and got hidden behind the scenery (a bug of the original game, at any resolution).
+- **`iOriginalCutsceneFraming` / `iCinematicBlackBars`:** cutscenes keep the field of view they were framed with, and their black bars can be kept or removed.
+- **`fDocumentsScale` / `fDocumentsZoom`:** notes, photos and maps on the archive screen take the same share of the screen at any resolution, and the map screen zooms in further.
 
-### Interface (`[Interface]`)
-- **`fInterfaceScale`:** one size for the HUD, its text and the mouse cursor (1 = the game's, up to 3). Elements grow away from their corner or side, the crosshair stays centred, menus keep their size. It works with the widescreen off.
-- **Text outline:** an even outline around the text instead of the game's offset shadow, for subtitles, HUD, items and menus (`fFontThickness`, `sOutlineColor`, `iOutlineShadow`).
-- **`sOutlineSkipFonts`:** fonts left without an outline (by default the hand-drawn menu font).
+### Display and window (`[Video]`)
+- **`iAllResolutions`:** lists every resolution the graphics card offers, in full screen and in windowed mode.
+- **`iRefreshRate`:** the full-screen refresh rate.
+- **`sVSync`** (*experimental*): vertical sync, whatever the game's own configuration says: `game`, `on` or `off`.
+- **`iBorderless`:** in windowed mode the window has no border or title bar, keeps the size of the chosen resolution and is centred.
+- **`iConfineCursorToScreen`, `iHideCursor`, `iIdleWhenInactive`, `sTitle`:** the cursor stays inside the window, Windows' own cursor is hidden over it, the game sleeps while inactive instead of using a whole core, and the title bar has the game's name and the RiotFix version.
+- **`iDpiAware`:** Windows no longer scales the game window on scaled desktops.
+- **`iConventionalMessageLoop`, `iWaitInConfigurationDialog`, `iFixFrontBufferCopy`:** Windows no longer flags the game as "not responding", the configuration dialog no longer uses a whole core, and a screen copy that closed the game is skipped.
 
-### Mouse (`[Mouse]`)
-- **`iPreciseTime`:** the game timed mouse movement with a 15.6 ms clock, so some frames measured 0 ms, lost their movement and repeated the previous one. Mouse time now comes from a precise timer.
-- **`iCursorDirect`:** the menu cursor kept moving for about 5 frames after the mouse stopped (the game used the largest of the last 10 readings). It now follows the newest reading.
-- **`iCursorPreciseTime`:** the cursor moved by the game's frame time, which comes in 15.6 ms steps and counted about one frame in 16 as 31-32 ms, so the cursor jumped twice as far on those frames (felt as uneven or smoothed movement, mostly in Ties That Bind menus). It now uses the frame time measured with a precise timer.
-- The menu cursor is drawn at the screen's size (the game drew its 480-line texture as it was), smoothly when enlarged and no longer squashed in the 4:3 menu box. Its size follows `[Interface] fInterfaceScale`.
+### Graphics (`[AdvancedVideo]`)
+- **Anti-aliasing (`sMSAA`):** the game's own Anti-Aliasing list does nothing. With 2 to 16 here the picture is really multisampled (the most your card offers up to that number).
+- **Sharper shadows (`iDynamicShadowsResolution`):** shadow texture size per character (original 256, up to 2048), with a matching depth buffer. **Soft shadows** (`fSoftShadows`, `iSoftShadowsSamples`), fade distance, who casts and who receives shadows (`iShadowCasters`, `iObjectsReceiveShadows`), minimum light angle. Both games.
+- **The flashlight per pixel (`iFlashlightPerPixel`):** the pool of light is round instead of a diamond on coarse floors.
+- **The flashlight's shadow (`iFlashlightDynamicShadow`):** characters cast a shadow in its light, with a soft edge (`iFlashlightShadowFilter`, `fFlashlightShadowSpread`). In Ties That Bind the shadow also falls on the world (`iFlashlightWorldShadow`): ground, walls, and the fence as a caster.
+- **The Suffering:** `iLightsPerPixel` lights the scene's other lights per pixel; `iFlashlightCone` makes the cone close or open near a wall; `fCullingRenderDistance` raises the object draw distance.
+- **Level of detail (`fLODRenderDistance`):** characters and objects keep their full mesh at longer distances.
+- **Fog (`sType` in `[Fog]`):** `radial` fog is computed on the distance to the camera instead of the depth, so things at the edge of the screen fog like those at the centre.
+- **`[Shader]`:** the picture in black and white, saturation and contrast (`iBlackAndWhite`, `iColourGrading`).
+- **The Suffering:** large shadows no longer fill the small texture cache, which made the game crash.
 
-### Display (`[Video]`)
-- **`iAllResolutions`:** lists every resolution the graphics card offers, in full screen and in windowed mode (the original hides very wide modes and limits windowed mode to 640x480–1600x1200).
-- **`iDpiAware`:** Windows no longer scales the game window on scaled desktops (125%, 150%…).
-- **`iConventionalMessageLoop`:** the game handles every pending window message each frame, so Windows no longer flags it as "not responding".
-- **`iWaitInConfigurationDialog`:** the Riot Engine configuration dialog no longer uses a whole processor core.
-- **`iFixFrontBufferCopy`:** a screen copy without its texture is skipped instead of crashing (seen in windowed mode).
+### Interface (`[Interface]`) and mouse (`[Mouse]`)
+- **`fInterfaceScale`:** one size for the HUD, its text and the mouse cursor (1 = the game's, up to 3).
+- **Text outline:** an even outline around the text instead of the game's offset shadow (`fFontThickness`, `sOutlineColor`).
+- **Mouse:** `iPreciseTime`, `iCursorDirect` and `iCursorPreciseTime` stop frames from losing or repeating mouse movement and the menu cursor from jumping.
 
-### Window (`[Video]`)
-- **`Borderless`:** in windowed mode the window has no border or title bar, keeps the size of the chosen resolution and is centred (pick the desktop's resolution for a borderless full screen). Full screen is untouched.
-- **`iConfineCursorToScreen` / `iHideCursor`:** the mouse stays inside the window while the game has the focus, and Windows' own cursor is hidden over it.
-- **`iIdleWhenInactive`:** with the window inactive the game sleeps between frames instead of using a whole processor core.
-- **`Title`:** text of the title bar and of the taskbar button (The Suffering left it blank).
+### Controller (`[Controller]`)
+
+The PC versions never had controller support.
+
+- The five console layouts of each game (`sLayout`), sticks to move and look, every action on the buttons, menus (cross accepts, triangle goes back, the right stick scrolls long lists), keyboard and controller at the same time.
+- **Vibration (`iRumble`)** and **Aim Assist (`iAimAssist`)**, which the console versions have.
+- Walking by pushing the stick part way, as the console does.
+- Hints name the buttons of the pad you hold (PlayStation, Xbox, Nintendo: `sButtonNames`), and the Ties That Bind controller is also proven in play.
+- Dead zone and look speed, stick inversion, and the map zoom works with the right stick.
+
+Controllers are read through SDL3 (`SDL3.dll` beside the game).
 
 ### Audio (`[Audio]`)
 
@@ -72,57 +102,36 @@ trace in any log of the sound card. Both were found by hooking the engine's own 
 slot 40 of the sound system) and counting what it answered.
 
 - **`Voices` / `iThreeDimensionalVoices`** - the engine gives itself 20 voices and 8 placed in 3D, decided when
-  hardware mixing still existed, and raises them only if the sound card reports more, which no card has done since
-  Windows Vista. **Measured: with the game's own numbers, 3765 of 4032 real sound requests were refused for want of a
+  hardware mixing still existed. **Measured: with the game's own numbers, 3765 of 4032 real sound requests were refused for want of a
   voice - 93.4%. With 64 and 32, 6 of 279 - 2.2%.**
 - **`fAudibleDistance`** - past a limit of about 102400 units the engine refuses a sound outright unless it is marked
-  always audible. Raised only for the length of the call that tests it. Measured in one place with the same sounds
-  asked for the same number of times: 5 refusals of 14 with the game's limit, 0 of 15 at 1000000.
-- **`iFixUnplacedSounds`** - the engine gives every sound it positions a minimum distance of 1000000000, which
-  switches DirectSound's own attenuation off and leaves the volume it worked out alone. The sounds a cutscene
-  sequence plays are made with 3D control but never given a position or a distance, so they keep DirectSound's
-  defaults: the origin, and a minimum distance of 1 unit. The levels put the player around a million units from the
-  origin, which attenuates those sounds by something like 123 dB - they play, DirectSound reports success, and
-  nobody hears them. **Measured: of 61 sounds played in 3D in one session, exactly one was in this state, and it was
-  the one reported missing.** A sound with no position is not meant to be anywhere, so its 3D is turned off rather
-  than a distance invented for it. The mode belongs to the buffer and the engine reuses buffers, so it is
-  decided from the buffer's state at every play and never left behind.
-- **`iSoftwareBuffers`** - every 3D sound is asked for with `DSBCAPS_LOCHARDWARE` and Windows has had no hardware
-  mixing since Vista, so those buffers were never created: 4406 failures in one logged session, 0 with this on.
-- **`Reverb` and `iCarryEngineReverb`** - Ties That Bind asks DirectSound for the reverb its levels choose, but
-  Windows 11 no longer registers the effect class it asks for while the others in the same `dsdmo.dll` still are;
-  RiotFix hands it the Waves reverb instead. The Suffering clears the flag that opens its own reverb path, so there
-  `Reverb` adds one of fifteen environments instead.
+  always audible. Measured: 5 refusals of 14 with the game's limit, 0 of 15 at 1000000.
+- **`iFixUnplacedSounds`** - the sounds a cutscene sequence plays are made with 3D control but never given a position, so they
+  were attenuated by something like 123 dB: they played, DirectSound reported success, and nobody heard them.
+- **`iSoftwareBuffers`** - every 3D sound was asked for with `DSBCAPS_LOCHARDWARE` and Windows has had no hardware
+  mixing since Vista: 4406 failures in one logged session, 0 with this on.
+- **Reverb.** Ties That Bind asks DirectSound for the reverb its levels choose, but Windows 11 no longer registers that effect; RiotFix hands it another (`iCarryEngineReverb`). Under DSOAL the game's own reverb goes through EAX 3.0 (`iEngineReverbThroughEax`, `iEngineReverbBoost`). The Suffering gains a reverb of its own, always the stone corridor.
+- **Ties That Bind, with "Use 3D Sound Buffers" on:** voices and moans follow each other on time (`iFixVoiceEndDelay`, `iFixSoundTailHold`): each sound was held for half a second after its end, and a short one for about two and a half seconds after it began.
+- **`sAudioDevice`** (*experimental*): the device the sound plays on, by the name DirectSound lists it under. Empty = the game's own choice.
 
-`Scripts/NameSounds.py` reads the game's `.sdu` packages and writes the package and record of each sound next to the
-sizes in `RiotFix.log`, so a log can be read by sound rather than by byte count.
+`Scripts/NameSounds.py` writes the package and record of each sound next to the sizes in `RiotFix.log`. `Docs/Audio.md` has the whole picture.
 
-`Docs/Audio.md` has the whole picture: the four gates a sound has to pass, the measurement behind each one, how the
-engine's play request was hooked to find them, the `.sdu` format, and what is still open.
-
-### Stability and system (`[General]`, `[Video]`)
-- **`iSkipDirectPlayCheck`:** Direct3D is created without loading DirectPlay, so the game starts on Windows 8 and later without the "DirectX is not installed" / install-DirectPlay prompt.
-- **`iMaxFrameRate`:** caps the frame rate (60 by default, 0 = no limit). Both games misbehave above 60 frames per second: the physics and some animations follow the frame time with no cap of their own.
-- **`iFixLoadingDeadlock`:** models and resources are always locked in the same order (level loads could hang on multi-core processors).
-- **`iFixDiskSpace`:** reports at most 2 GB of free disk space (with a lot of free space the game misread the value and could refuse to save).
-- **`iSkipRegistryFlush`:** skips the forced registry flushes that only block the game.
-- **`iSkipFrameDebugOutput`:** skips the empty debug message the game sends every frame.
+### Stability and system (`[General]`)
+- **`iSkipDirectPlayCheck`:** the game starts on Windows 8 and later without the "DirectX is not installed" prompt.
+- **`iMaxFrameRate`:** caps the frame rate (60 by default). Both games misbehave above 60: the physics and some animations follow the frame time with no cap of their own.
+- **`iFixLoadingDeadlock`:** level loads could hang on multi-core processors.
+- **`iFixDiskSpace`:** with a lot of free disk space the game misread the value and could refuse to save.
+- **`iSkipRegistryFlush`, `iSkipFrameDebugOutput`:** skip forced registry flushes and an empty debug message sent every frame.
 - **`iSkipIntro`:** skips the start-up logo movie.
+- **Ties That Bind:** an object that reached the draw with no model crashed the game (seen with blood on a cabinet); it is skipped now.
 
 ### Modding (`[Modding]`)
-- **Bigger resource caches:** the budget of each cache (models, textures, animations, sounds, strings, lighting…) can be raised, so the game unloads and reloads resources less often. Levels that ask for less keep the configured budget. `iLogBudgetUse=1` logs each cache's peak usage to choose values from real numbers.
-- **Mod loader (`iModLoader`):** textures (`.dds`, first game) and model chunks (`.bin`, The Suffering) found in the `mods` folder next to the game's .exe replace the game's own as they load; no game file is changed, and a file the game cannot use is written to the log and ignored. `iFlipTextures` turns a `.dds` over on its way in; `iLogLoadedFiles=1` logs what the game loads, to find the name of the file to replace. The layouts are in `RiotFix.ini`, `Docs/Textures.md` and `Docs/Models.md`.
-- **The Suffering:** large shadows no longer fill the small texture cache (each 1024 shadow used to count as 4 MB, which made the loader recycle textures until it crashed).
-
-### Advanced video (`[AdvancedVideo]`)
-- **Sharper shadows (`iDynamicShadowsResolution`):** shadow texture size per character (original 256, up to 2048), with a matching depth buffer when the shadow is larger than the screen.
-- **Shadow options:** fade distance, who casts shadows (player / characters / everything), who receives them (`iObjectsReceiveShadows`, The Suffering), minimum light angle for longer shadows.
-- **Level of detail:** characters and objects keep their full mesh at longer distances.
-- **Draw distance** (The Suffering): object draw distance multiplier.
+- **Bigger resource caches:** the budget of each cache (models, textures, animations, sounds, strings, lighting...) can be raised, so the game unloads and reloads resources less often.
+- **Mod loader (`iModLoader`):** textures (`.dds`, first game) and model chunks (`.bin`, The Suffering) found in the `mods` folder next to the game's .exe replace the game's own as they load; no game file is changed. `Docs/Models.md` and `Docs/Textures.md` describe the formats.
 
 ### Diagnostics (`[Debug]`)
 - **Crash log:** crashes are logged with location, registers, stack and process memory, and `RiotFix.dmp` is written.
-- Optional logs for testing: `iLogCameras`, `LogHud`, `iLogMouse`, `iLogAxes`, `Trace`.
+- Optional logs for testing (sounds, cameras, HUD, mouse, controller actions, files, memory use...).
 
 ## Testing
 
@@ -130,21 +139,22 @@ When reporting a problem, please include:
 - which game (The Suffering or Ties That Bind) and your resolution;
 - which build, and the last build where it was right;
 - `RiotFix.log` from the game folder, and `RiotFix.dmp` as well if it crashed;
-- a screenshot if it is visual — two, if it changes during a transition.
+- a screenshot if it is visual - two, if it changes during a transition.
 
-`Docs/Reporting.md` says what each of those answers, when the ordinary crash dump is not enough, and why the
-stack list printed in the log is a sweep rather than a call stack. Worth reading once before the first report.
+`Docs/Reporting.md` says what each of those answers and why the stack list printed in the log is a sweep rather than a call stack.
 
 Known open items:
-- `fFPFOV` is not available in The Suffering yet.
+- `fFPFOV` is not available in The Suffering: the game uses one angle for both cameras (use `fTPFOV`).
+- The launcher's Resolution and Windowed are for The Suffering only.
+- The 4 GB flag of Ties That Bind's executable has not been tried in play for long.
 
 ## Building
 
-Requires MinGW-w64 (i686). Run `Build.sh`; the output is `Build/dinput8.dll` and `Build/RiotFix.asi` (the same file) and `Build/RiotFixLauncher.exe` (the launcher, from the `Launcher` folder: `Docs/Launcher.md`). The code is plain C, split into modules (`RiotCore`, `RiotDisplay` (with the game window), `RiotAccessibility`, `RiotInput`, `RiotMemory`, `RiotRendering` (with the soft shadows and the shadow measurement), `RiotSystem` (with the frame timing), `RiotDiagnostics` (with the file log and the display-size watch); `Source/RiotFix.c` has the map of every module), each with its own per-game address table.
+Requires MinGW-w64 (i686). Run `Build.sh` (or `Build.bat` on Windows); the output is `Build/dinput8.dll` and `Build/RiotFix.asi` (the same file) and `Build/RiotFixLauncher.exe` (the launcher, from the `Launcher` folder: `Docs/Launcher.md`). The code is C only.
 
-`RiotFix.ini` is the only place options are explained. `RiotFix.PIH.ini` and `RiotFix.TTB.ini` are written from it by `Scripts/GameInis.py`, with each game's recommended values; edit the main file and run the script.
+`RiotFix.ini` is the only place options are explained. `RiotFix.PIH.ini` and `RiotFix.TTB.ini` carry each game's recommended values.
 
-`RiotPatch.py` can write the shadow and LOD changes directly into the executable and set its Large Address Aware flag (optional; RiotFix itself changes no file). `RiotFixLauncher.exe` edits `RiotFix.ini`, starts the game, and can turn the same flag on or off with a backup (`Docs/Launcher.md`).
+`RiotPatch.py` can write the shadow and LOD changes directly into the executable and set its Large Address Aware flag (optional; RiotFix itself changes no file). The launcher does the flag too.
 
 ## Credits
 
