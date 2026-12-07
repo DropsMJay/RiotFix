@@ -74,7 +74,7 @@ Interface package. This is the part that makes it look native rather than bolted
 
 **M5 — audio, later.** SDL3's audio would replace the DirectSound path and end the dependency on effect classes
 Windows no longer registers, and the voice limits would become ours. Worth doing only after the controller work
-is stable; it is a much larger change and today's two fixes (`Voices`, `AudibleDistance`) already recovered what
+is stable; it is a much larger change and today's two fixes (`Voices`, `fAudibleDistance`) already recovered what
 was being lost.
 
 ## Risks worth naming now

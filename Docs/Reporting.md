@@ -34,7 +34,7 @@ weight because you are the one looking at it.
 | `RiotFix.log` | always | which patches applied, every count of the session, and the crash's registers |
 | the log of a run that was **right** | anything that used to work | the comparison. Two logs side by side show the one line that differs |
 | `RiotFix.dmp` | any crash | the real call stack, the objects, the memory |
-| the same with `FullCrashDump=1` | a crash that has to be *explained* rather than located | the code and the read-only data, which is where every class's table of methods lives |
+| the same with `iFullCrashDump=1` | a crash that has to be *explained* rather than located | the code and the read-only data, which is where every class's table of methods lives |
 | screenshots | anything visual | two of them: the wrong moment and the right one, from the same spot |
 
 ### The log's stack list is a guess, and the dump's is not
@@ -53,7 +53,7 @@ that is where vtables live, so a crash can be followed to an object but not to t
 run. When a crash needs explaining rather than locating, put this in `[Debug]`:
 
 ```
-FullCrashDump=1
+iFullCrashDump=1
 ```
 
 The file grows to the size of the game's memory, a few hundred megabytes. Over 400 MB it cannot be sent as it is:
@@ -70,7 +70,7 @@ relaunch loses the dump. If you have crashed twice chasing the same fault, say w
 
 ## By kind of problem
 
-**Crash.** Log and dump. Say whether it survives `NativeDevice=0`, and whether it survives starting the level
+**Crash.** Log and dump. Say whether it survives `iNativeDevice=0`, and whether it survives starting the level
 again from the same save — a fault that needs a particular approach to a place is different from one that waits
 there for anybody.
 
@@ -81,10 +81,10 @@ answer.
 
 **Sound.** The log's own counters at the end answer most of it: how many buffers were made, how many asked for
 effects, how many were moved to software, how many plays failed. If a particular sound is the problem, give its
-size in bytes from SurrealEd's Audio tab and set `[Debug] WatchSound` to it; every event of that one buffer is
+size in bytes from SurrealEd's Audio tab and set `[Debug] sWatchSound` to it; every event of that one buffer is
 then written out.
 
-**Controller.** Which layout, which pad, and whether the keyboard still answers. `[Debug] LogBindings=1` reports
+**Controller.** Which layout, which pad, and whether the keyboard still answers. `[Debug] iLogBindings=1` reports
 how often the engine read the pad, what each action answered, and how often the rumble mixer reached us. A pad
 that does nothing and a pad the engine never reads look identical on screen and are opposite problems.
 

@@ -50,16 +50,16 @@ font: `E00E E00F E010 E011 E016 E017 E101` (the rectangles of the first six are 
 
 ## Plan
 
-1. **Stage 1 (0.6.28d):** `[Textures] LogLoads=1` writes every texture load to `RiotFix.log`. Proven in a menu session
+1. **Stage 1 (0.6.28d):** `[Modding] iLogLoadedFiles=1` writes every texture load to `RiotFix.log`. Proven in a menu session
    (203 loads on one thread): the layout above, `5_0457` / `5_0458` 128x128 DXT5 with flags `0x500020A`, a run of
    256x256 DXT1 backgrounds, no `5_014c`.
-2. **Stage 2 (0.6.28e/f, proven in the game):** loose files, `[Textures] LooseFiles` and `FlipRows`. The `.dds` is
+2. **Stage 2 (0.6.28e/f, proven in the game):** loose files, `[Modding] iModLoader` and `iFlipTextures`. The `.dds` is
    converted in memory (`RiotTextureFormat.c`, tested outside the game by `Scripts/TextureFormatTest.py`) and the
    stream's window is pointed at it for the original reader. The mods tree is scanned recursively (0.6.28f), so it can
    mirror the game's (`mods\COMMON\Interface\Interface.tdu\5_0457.dds`). **Proven in play** with `5_0457` (the small
    font, 128x128 DXT5) exported from the editor, passed through PNG and recompressed as BC3 without mips: with
-   `FlipRows=1` the hint lines in the Graphics Settings menu draw correctly, with `FlipRows=0` they are scrambled.
-   So the rows are stored bottom to top and `FlipRows=1` (default) is right for a DDS made top-down. Not yet tried: a
+   `iFlipTextures=1` the hint lines in the Graphics Settings menu draw correctly, with `iFlipTextures=0` they are scrambled.
+   So the rows are stored bottom to top and `iFlipTextures=1` (default) is right for a DDS made top-down. Not yet tried: a
    size other than the original's, and a reload through the cache.
 3. **Stage 3 (0.6.28j, a test build; the icons themselves were proven in play in 0.6.28g/h/i):** the controller-button
    atlas is carried in the DLL. `Scripts/ButtonAtlas.py` cuts the 27 icons out of `Assets/PlaystationButtons.png`,
@@ -87,7 +87,7 @@ font: `E00E E00F E010 E011 E016 E017 E101` (the rectangles of the first six are 
    read the stream again through the same hook, which declares again).
 
    The vertical offset (row byte +2) is read at `0x48A58B`, sign-extended, multiplied by a float and added to a base (the
-   draw sequence `0x48A5F0`), rounded and passed as the quad's Y: `[Buttons] IconOffset` is in units.
+   draw sequence `0x48A5F0`), rounded and passed as the quad's Y: `[Controller] iControllerIconOffset` is in units.
 
 ## Font pages (static reading of PIH, not yet measured in play)
 

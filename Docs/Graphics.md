@@ -143,6 +143,191 @@ From then on the field at `[0x6DD650] + 0x134` turns **our** shader on, over the
 interface, through the engine's own path. Errors are recoverable and visible: a bad source fails at step 2
 with a message, and the slot can be left as it was.
 
+## The vertex shaders and the fog line (decompile of the PIH exe, and the shader library file)
+
+What radial or height fog would have to change is one line of the vertex shaders. Facts:
+
+- The fog line is `mad oFog, -r0.z, c50.z, c50.w` after `m4x4 r0, v0, c0` and `mov oPos, r0` (xvsHeaderFog.vsh). In the
+  989 shaders of `ShaderLibrary.bin` (the copy of the file that was read in November; which game it came from was not
+  noted) it is the same instruction in every one, the third after the `dcl` lines. They are all vs_1_1.
+- The shaders come from two places: the library's bytecode (`FUN_004371c0`, read only; an entry of 0xA00 bytes or more is
+  skipped) and, for a key the library lacks, text joined from the xvsh pieces by `FUN_00435810`, assembled (`FUN_004ea708`,
+  D3DX) and created (`FUN_00435ef0`). The library is read only while a flag of the engine (bit 0x100000 of the word at
+  `[0x6DD650] + 100`) is set. Both end in `CreateVertexShader` (device slot 91).
+- `CachedVSHandles.bin` lists 996 (key, type) pairs, all of types 0 to 5; the text path only builds types below 7. So the
+  text can make every shader the library holds, and the 7 keys the library lacks are built from text.
+- Editing `xvsHeaderFog.vsh` therefore changes only what is built from text, not the 989 of the library.
+- Room: the largest shader of the library uses all 128 slots, 23 of them use 125 or more, and none touches `r9` to `r11`.
+  A radial line (`mul`, `dp3`, `rsq`, `mul`, `mad` in place of the one `mad`) costs 4 slots more, so it does not fit in those
+  23 and would have to leave them with the planar fog (hypothesis: they are the shaders with the most lights).
+- `c52`, `c53` and `c60` to `c79` are never read by any of them, so there is room for numbers of our own.
+- Measured in play (0.6.36m, level 1a): 996 shaders are made before the first frame and 28 more during play, all vs_1_1 and
+  all with that fog line; the first two rows of `c0`..`c3` have the lengths 1.51084 and 3.12317 in two draws with different
+  cameras, the other two rows are unit vectors, and in 4 samples row 2 is row 3 less 32 (z = w - 32: near plane 32, far plane
+  at infinity). Deduction: those two lengths are the projection's x and y scales.
+- Radial fog (0.6.36n, `[Fog] sType = radial`): `mul r9, r0, c60` with `c60` = (1 / x scale, 1 / y scale, 0, 1), `dp4 r9.x, r9, r9`,
+  `rsq r9.y, r9.x`, `mul r9.x, r9.x, r9.y` and `mad oFog, -r9.x, c50.z, c50.w` in place of the one `mad`. Four slots more, so
+  23 of the 989 do not take it. Done in `CreateVertexShader` (RiotVertexShader.c), the scales kept by RiotFog.c. Not tried
+  in play: with the same camera the pixels at the edges of the screen have 8 to 15 per cent more fog than with the planar
+  fog and the centre the same (two prints, `fDistance=20`).
+- Radial exp and exp2 (0.6.36o): `expp` (vs_1_1: 2^x in dest.z, partial precision, 10 bits, 1 slot; `exp` is 10 slots)
+  after the same `mul` and `dp4`; c60 = S * (1 / x scale, 1 / y scale, 0, 1) with S = density * log2(e) (exp, after
+  `rsq` and `mul` that make S * distance) or density * sqrt(log2(e)) (exp2, the dot product is already (S * distance)^2).
+  oFog = 2^-x by `expp r9, -r9.x` and `mov oFog, r9.z`. 959 (exp) and 972 (exp2) of the 989 take it in the test outside the game.
+  0.6.36o used 0x26 as the code of `expp` (it is 78 = 0x4E, `D3DSIO_EXPP` in d3d9types.h) and Direct3D refused every one of them
+  (0x8876086C); the game's fog stayed. Fixed in 0.6.36p, not tried in play yet.
+
+## Anti-aliasing: the game's list does nothing (measured, The Suffering)
+
+- The configuration window's Anti-Aliasing list (None, 2x, 4x, 6x; the four strings are always added, with no check of the
+  video card) stores its index at +0xB8 of the settings block (0x5C6C40, saved as SettingsDX105).
+- With 6x chosen (index 3 in the game's memory), the log of 0.6.36t shows multisample type 0, quality 0 in the presentation
+  parameters of `CreateDevice` and of both `Reset` calls, windowed (1680x1050) and full screen (1920x1080), and
+  `multisample 0` for the render to texture. The method that builds the parameters for `CreateDevice` (renderer vtable
+  entry 25, 0x49D380) zeroes the structure, sets only the swap effect (discard), windowed and the automatic depth buffer,
+  and never writes the multisample fields. Screenshots with None and with 6x were compared and show no difference.
+  This is why PCGamingWiki says native anti-aliasing is broken. The Ties That Bind was not measured.
+- Not known: whether the game reads the index anywhere else (the search for the readers of debug option 0x89 was not
+  finished), and what its 16x of The Ties That Bind does.
+- 0.6.37 adds `[AdvancedVideo] sMSAA`, off by default, which puts a multisample type in the parameters. Putting it
+  there is not enough, and the log of the test builds shows why (The Suffering, 1024x768 and 1920x1080):
+  - The game draws its scene (161 to 178 draw calls) into a texture as big as the screen (format 21, A8R8G8B8, no
+    multisampling), then draws other small targets (1024x1024 for the security monitors, 256x256), then draws the screen
+    texture and the HUD onto the back buffer. A texture cannot be multisampled, so with only the back buffer multisampled
+    the picture has nothing to smooth. The screen-sized target is replaced by a multisampled surface of the same size and
+    format (`CreateRenderTarget`), and resolved with `StretchRect` into the game's texture when the game leaves it, copies
+    from it, or presents.
+  - The game remembers the target that `GetRenderTarget` returned and sets it again after a 1024x1024 pass, so the stand-in
+    itself comes back to `SetRenderTarget`; if that is not recognised the later draws are never resolved and parts of the
+    scene do not render.
+  - A multisampled depth buffer cannot be used with a target without multisampling (Direct3D refuses the draws), so the
+    smaller targets get a depth buffer of their own. When the game goes back to the back buffer with it, its own depth
+    buffer, which nothing cleared in that frame, is cleared; with garbage in it the HUD parts that test depth vanished.
+  - Copies from a multisampled surface that fail are written to the log. A depth buffer made this way cannot be read as
+    a texture; effects that read the depth would need one made as a texture with the depth-stencil usage.
+- The pause menu's doubled text is the game's own effect, not a result of anti-aliasing.
+- Not yet tried: Alt+Tab or a resolution change with it on, The Ties That Bind.
+
+## Shadows are projected textures (read in Ghidra, The Suffering)
+
+Proven by reading: every caster gets a square X8R8G8B8 render texture (`ShadowMgr::Add` 0x492AF2, texture made by
+0x4CB600 with flags 0x480001, size capped at 256 by the `cmp ebp,0x100` at 0x4CEF36, see `[AdvancedVideo] iDynamicShadowsResolution`). The
+receivers are drawn again with `xvsShadowBackfaceCull.vsh`, which computes only the colour: a fixed colour (c80) whose
+alpha is clamp((N.L + 0.3) / 0.7) times three plane tests (c57 to c59); c55 is the light direction. The shadow option is
+the byte at 0x5C6D00 (settings block +0xC0): 0 none, 1 player only, 2 characters, 3 all.
+
+The stencil states the game sets are not shadow volumes: the engine defaults (0x49B810) keep stencil on, ALWAYS, ref 1,
+REPLACE on pass, and 0x49C030 turns the stencil into an alpha mask for the HDR glow (0x48D0A0, a 7-tap blur at 256 to 32).
+No INCR, DECR, INVERT or Z-fail operation can be set through the game's own setters.
+
+Consequence (deduction): a soft shadow is a blur of the shadow texture; PCSS proper needs a depth the game does not keep.
+Not yet known, which 0.6.37a measures: what the silhouette looks like in the texture, whether it touches the edge, and
+which sampler states the receivers use (`[Debug] iShadowDump`, `iShadowDraws`).
+
+### What the texture holds, and who receives it (measured, 0.6.37a to 0.6.39)
+
+Measured with `iShadowDump`: the texture is a flat two-colour silhouette (0x000000 and 0x7E7E7E, nothing in between), so
+there is no depth in it and no true self shadow is possible. Soft shadows (`[AdvancedVideo] fSoftShadows`) blur it when the game
+leaves the render target. The receivers are drawn with ZENABLE, ALPHATEST, SRCALPHA/ONE and REVSUBTRACT, no pixel
+shader, in two vertex-shader classes: objects (92 tokens, strides 12/12/8) and scenery (98 tokens, 12/12/0).
+
+Receiver chain (proven: return addresses plus the pasted code). `FUN_004A1A50` fills five lists and calls `FUN_004CF000`,
+which per caster calls `FUN_004CE1A0(record, caster, lists)`. Objects (list 1) go `FUN_004CE050` -> `FUN_004930F0` ->
+`FUN_004986F0` -> `FUN_0049C7D0` -> `FUN_0049C630`; scenery (list 0) goes `FUN_004A8FD0` -> `FUN_00499C20` ->
+`FUN_0049C7D0`. In list 1 a candidate is skipped when (assembly at 0x4CE6F7 to 0x4CE73B): it is the caster (`jz` 0x4CE6FD);
+`[+0xC]` lacks bit 2 (0x4CE710); `[+8]` lacks 0x2000000 (0x4CE71D); it is outside the shadow's plane set
+(`FUN_004D9BF0`, 0x4CE72F); `[+8]` lacks 0x400 (0x4CE73B).
+
+Measured with Cheat Engine, NOPs over the six-byte `jz`s, one at a time: 0x4CE710 and 0x4CE73B change nothing seen;
+0x4CE71D takes receiver draws from 17,990 to 50,306 in 3000 frames (peak 18 to 47 per frame), with shadows on gratings,
+chairs and characters, no crash. All three together crash at 0x48FA54 (`mov eax,[edi+0x28C]`, edi = 0). Deduction: the three
+tests protect each other, an object without bits 2 and 0x400 has no mesh to draw, so only 0x4CE71D is released
+(`[AdvancedVideo] iObjectsReceiveShadows`, 0.6.39).
+
+Where the bit comes from (read in `lvl_ReadInstance`, 0x45A736): `[obj+8]` bit 0x2000000 is copied from the level instance's
+flag 0x800 when it carries the override 0x1000, otherwise from bit 1 of the template's flags. It is level data, not a rule
+by object type. Not known: its real meaning (`FUN_00470B70` at 0x470D99 tests it for something that is not a shadow),
+and the skinned draw path `FUN_0048D9B0` (`+0xBC != 0`), which was not read.
+
+Retracted along the way: the addresses 0x4E2807, 0x466683, 0x4DD43D, 0x499022 and the SEH pointers 0x581498 / 0x5812A6 are
+stack residue, not callers of a draw; `FUN_004D9BF0` is a plane-set test, not a degenerate-box test; a shader's number in the
+trace depends on creation order in each session and says nothing about the object class.
+
+## The flashlight, per pixel (measured in both games, 0.6.40 to 0.6.42)
+
+The game never lights a pixel: every scene draw is fixed function in the pixel stage (stage 0 texture x diffuse, in Ties That Bind a stage 1
+that adds the result to itself, a gain of 2), and the light is added per vertex by the vertex shader. On a coarse floor mesh that makes the
+flashlight's pool a diamond. Read from the vertex shaders' bytecode (dumped with `[Debug] iShaderDump`, turned into text by
+`Tools/DisassembleVertexShader.py`): the light block of the spot is three registers, c[K] = position and intensity, c[K+1] = direction and
+falloff, c[K+2] = colour and near plane, with K = 8 to 22 in steps of 2 depending on the shader. The formula is
+`I = intensity * axial^2 * max(1 - falloff * axial^2, 0) / radial^2`, no cone edge (the light falls off as 1 / tan^2 of the angle), times
+`dot(N, -dir) * c30.x + c30.y` and zero behind the near plane; Ties That Bind also takes `min(I, c30.z)`. A vertex shader that has this
+block means the object has a spot light.
+
+What RiotFix does (`Source/RiotPixelLight.c`, `[AdvancedVideo] iFlashlightPerPixel`): the vertex shader is rewritten at `CreateVertexShader` (the
+closing `mad` writes r11 instead of r2, and `mov oT1, v0` / `mov oT2, v3` send position and normal on); a ps_2_0 shader of our own
+(`Tools/Shaders/SpotLight.psh`, assembled offline by `Tools/AssemblePixelShader.py` because the engine's assembler crashes and no compiler is
+shipped) recomputes the formula per pixel and applies the fixed stages itself. A draw whose stages the shader cannot reproduce gets no
+flashlight (the log counts them: 8 per cent in The Suffering, none in Ties That Bind in the scene tried).
+
+What this ps_2_0 refuses (measured with eight, then twelve, then ten, then eight probe shaders): `sub`; a swizzle that is not the identity
+and not one repeated component (`.xyzz` refused, `.x` and `.w` taken); `dcl t1.xyz` followed by a whole read of t1. Taken: `add` with a negated
+source, `nrm`, `cmp`, `rcp`, `max`, `min`, `dp3`, `mad` with two constant components, partial write masks. Vertex shader 1.1 allows one
+constant register per instruction and 128 slots, and the fog rewrite already uses 4.
+
+Not yet known: the Ties That Bind picture next to the original, the 8 per cent of draws, the second spot block in the shaders that have two
+(only the first is changed), and what the projected pass of Ties That Bind (`xvsLightMapProjection`, colour write alpha only) is, which is
+the likely route for its shadows.
+
+### Where the light's coordinates come from (read in Ghidra, The Suffering: 0x4CFF10 and 0x436500)
+
+`FUN_004CFF10` builds each object's light list (up to 8 records of 0x44 bytes); `light_UploadShaderConsts` (0x436500) sends it to the vertex
+shader with the device's SetVertexShaderConstantF (vtable +0x178). Read, not measured:
+- With no object transform (`param_10` null) the light's world position is copied as it is: object space is world space, which is the scenery.
+  With one, the position is the world position minus the object's translation (+0x30, +0x34, +0x38), then turned by the object's matrix, and the
+  ranges are scaled by the object's scale (+0x40); the spot's direction is turned by the same matrix. That is why only some draws see the same light
+  coordinates (0.6.43b: 39 of 98 draws in one frame).
+- The spot record holds position, direction, colour, intensity, the falloff, the near plane, and also a full cone angle `2 * atan(R / (S + L))`
+  and a reach (fields 0xF and 0x10, not used by the vertex shader).
+- Register layout confirmed: directional lights from c8 in pairs, point lights in pairs, spots in threes (position + intensity, direction + falloff,
+  colour + near plane); c30 = (1 - y, y) where y is 0 for an object with a skin instance and a constant (0.5 measured) for the others; c80 ambient;
+  c53 to c59 the shadow receiver (c55 light direction, c57 to c59 the three clip planes).
+- A second mode (`param_8` not zero) reduces spot and point lights to directional ones on the CPU, with a distance test; which draws use it is not
+  yet known.
+
+### The constants the engine sends per draw (read in Ghidra, The Suffering: 0x437520, 0x436030, 0x436AF0, 0x48FAB0)
+
+Read, not measured (the first line is also measured: the matrix is the same in every draw of a frame that shares an object transform, 0.6.43a):
+- `FUN_00437520` (shader path only, once per object draw) writes **c0 to c3**: a 4x4 matrix built from the camera and projection
+  (`FUN_0049AB30`) and multiplied with the object's transform (an argument), transposed, sent with `SetVertexShaderConstantF(0, matrix, 4)`.
+  The same function writes **c50** (the fog vector, from the device interface +0x78), **c54** (the camera in the object's space: camera minus the
+  object's translation, turned by the object's matrix) and **c83** (a fixed vector of the game, brought into the object's space the same way).
+  With no object transform the two vectors stay in world space and the matrix has no object part (the scenery).
+- Object transform layout (`FUN_0047BC40`, `FUN_004D8060`): rotation in floats 0-2, 4-6 and 8-10 (rows of 4), translation in 12-14 (+0x30 to +0x38),
+  a scale per axis in 16-18 (+0x40 to +0x48). Deduction: the stored scale is the inverse of the model's, and the rotation rows carry the model's scale,
+  so a direction keeps its length and a position comes out in the object's units.
+- `FUN_00436AF0` counts the object's lights by kind into flag bits (directional from bit 2, point from 6, hemisphere from 10, spot from 14; four bits
+  each) and sets the default ambient colour 0xFF7F7F7F; those flags pick the vertex shader. `FUN_00436030` only stores the shadow receiver's data
+  (flag 0x40000000), which `light_UploadShaderConsts` sends as c55 to c59.
+- `FUN_0048FAB0` builds a draw's state flags from its material and, when the material blends by alpha or has bit 2, calls
+  `SetRenderState(60, colour)`: D3DRS_TEXTUREFACTOR, the colour from the material with its alpha scaled by the material's and the object's scale.
+  Deduction: this is the stage 0 "texture x TFACTOR" (colour arguments 2 and 3) of the draws the per-pixel flashlight leaves to the fixed pipeline.
+- `FUN_00496C60` sets a texture on a stage (SetTexture, vtable +0x104; filter through +0x114) and `FUN_004952A0` applies the changed bits of the
+  render state; neither touches a matrix.
+
+### The edge of the flashlight's shadow (measured, The Suffering, 0.6.46a to 0.6.46c; proven in play)
+
+- The depth map is R32F, which Direct3D cannot filter in the sampler, so the shader read one texel and a shadow's edge was a staircase of the map's texels. `[AdvancedVideo] iFlashlightShadowFilter` filters it in the pixel shader: the map is read at a grid of texels around the pixel, each compared with the pixel's depth, and the 0/1 results weighted by how much of each texel the kernel covers. 1 is 2 x 2 texels (weights 1 - f, f: an edge one texel wide), 2 is 4 x 4 (weights 1 - f, 1, 1, f over 3, a box three texels wide). The shaders are generated from `SpotLight.psh` by `Tools/MakeSoftSpotLight.py` and need ps_2_x. Checked outside the game against a step edge (50% exactly on the edge); in play, mode 2 looks right and is preferred.
+- **Measured, the device** (RiotFix.log, 0.6.46b): pixel shader version 3.0, ps_2_x limits 512 instruction slots, 32 temporaries, flow control 4 static / 24 dynamic.
+- **Measured, the refusal:** the first filtered shader was refused by `CreatePixelShader` with 0x8876086C (D3DERR_INVALIDCALL) at its first kernel instruction, `mad r1.xy, r3, c13.z, -c10.x`: two different constant registers in one instruction. With the 0.5 taken through a register instead, both shaders (384 and 611 dwords) are accepted. The one `mad` of the plain shader that has two constants reads the same register twice and was always accepted. The rule that fits all of it: an instruction may read one constant register. (It was not tested with other limits, so it is the rule known to fit, not the documented limit.)
+
+### The x87 precision in the game's thread (measured, The Suffering, 0.6.45l and 0.6.45m)
+
+- Direct3D 9 sets the x87 unit of the thread that creates the device to single precision (24-bit mantissa) unless the device is created with `D3DCREATE_FPU_PRESERVE`. Measured: the log of 0.6.45m says `x87 precision control when the first flashlight draw arrived: 24 bits (single)`.
+- Every `double` the plugin computes in that thread is then single precision in practice. Matrices with world coordinates around a million (c0 to c3 of the scenery: translations of 1.2 million) lose it: the inverse of a camera matrix times the matrix itself was off the identity by up to 2050 units, for a draw whose matrix was bit for bit the camera's (0.6.45l). The same code in full double outside the game: 4e-6.
+- Seen as one-frame glitches of the flashlight shadow (the map read at the wrong place, then right again), at a rate of a few per minute. With the precision raised to 53 bits around the shadow's matrix work (`_controlfp(_PC_53, _MCW_PC)`, put back afterwards) they are gone: 300 `[glitch?]` lines in 3400 frames became 9, all in draws of other object spaces just after a level load, and the automatic search of a 41 s video found no isolated glitch frame.
+- Any other plugin code that does matrix or large-coordinate arithmetic in `double` in the game's thread has the same problem.
+
 ## The shared groundwork
 
 Most of what follows wants the same thing first: a **post-process pass**. Hook the device's `EndScene`, copy

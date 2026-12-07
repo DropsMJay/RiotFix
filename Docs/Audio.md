@@ -27,7 +27,7 @@ Every 3D sound is created with `DSBCAPS_LOCHARDWARE`: "give me a buffer on the c
 audio mixing since Vista — DirectSound became an emulation layer over WASAPI — so those creations simply failed and
 the sound never got a buffer at all.
 
-**Measured: 4406 buffer-creation failures in one session. With `[Audio] SoftwareBuffers=1`, zero.**
+**Measured: 4406 buffer-creation failures in one session. With `[Audio] iSoftwareBuffers=1`, zero.**
 
 Fix: clear `DSBCAPS_LOCHARDWARE` as the buffer is created.
 
@@ -45,7 +45,7 @@ Raising it further (128/64) gained nothing: 6 of 296.**
 
 This was the big one. Nine of every ten sounds in the game died here.
 
-Fix: `[Audio] Voices` and `ThreeDimensionalVoices` write the two counts (`VoiceCount`,
+Fix: `[Audio] iVoices` and `iThreeDimensionalVoices` write the two counts (`VoiceCount`,
 `ThreeDimensionalVoiceCount` in the per-game address table) before the sound system reads them.
 
 ### Gate 3 — the audible-distance limit
@@ -58,7 +58,7 @@ anywhere in either binary.
 **Measured in one place, same sounds asked for the same number of times: 5 refusals of 14 with the game's limit,
 0 of 15 with the limit at 1000000.**
 
-Fix: `[Audio] AudibleDistance` raises the float only for the length of the call that tests it, and restores it
+Fix: `[Audio] fAudibleDistance` raises the float only for the length of the call that tests it, and restores it
 after, so nothing else in the engine ever sees a different world.
 
 ### Gate 4 — interface sounds created in 3D and never placed
@@ -83,7 +83,7 @@ reported missing. In a longer session, 24 of them, all from `Interface.sdu`: `5_
 This is what made the symptom look like madness: whether you hear an interface sound depends on how far you are
 standing from the level origin. Near it, audible. Away from it, silent. Same sound, same action, different place.
 
-Fix: `[Audio] FixUnplacedSounds` turns 3D off (`DS3DMODE_DISABLE`) for a sound still at DirectSound's defaults at
+Fix: `[Audio] iFixUnplacedSounds` turns 3D off (`DS3DMODE_DISABLE`) for a sound still at DirectSound's defaults at
 the moment it is told to play. Turning it off is right rather than inventing a distance: a sound with no position
 is not meant to be anywhere, and a large minimum distance would leave 3D on and pan it towards an origin it was
 never meant to sit at.
@@ -106,9 +106,9 @@ Ties That Bind asks DirectSound for the I3DL2 reverb its levels choose. Windows 
 class, while the other effects in the same `dsdmo.dll` still are. The Suffering is worse: it *clears* the flag that
 opens its own reverb path, so it runs dry by its own code's decision.
 
-Fix: `[Audio] Reverb` hands the game the Waves reverb instead and carries the environment over by the two values
+Fix: `[Audio] sReverb` hands the game the Waves reverb instead and carries the environment over by the two values
 both effects share — how loud the reverb is and how long it takes to die away. Close, not identical.
-`[Audio] EngineReverb` can set the flag PIH clears, which makes the game's own path run and succeed on every call,
+`[Audio] iEngineReverb` can set the flag PIH clears, which makes the game's own path run and succeed on every call,
 but it does not sound good; it is off on purpose.
 
 ## Why it took so long to see
@@ -158,12 +158,12 @@ log. `5_001c` and `5_001e` were found that way after a wrong identification from
 
 Both are recorded here because they cost a full evening and both masqueraded as audio problems.
 
-**`Voices` silently never applied.** An earlier edit left the `Voices`, `ThreeDimensionalVoices` and
-`EngineReverb` blocks *inside* the loop that parses `[Debug] WatchSound`. With `WatchSound` empty the loop body
+**`Voices` silently never applied.** An earlier edit left the `Voices`, `iThreeDimensionalVoices` and
+`iEngineReverb` blocks *inside* the loop that parses `[Debug] sWatchSound`. With `sWatchSound` empty the loop body
 never runs, so the three options were never read however they were set in the `.ini`, and the engine kept its 20/8
-voices. It went unnoticed because the diagnostic sessions had `WatchSound` filled in, which made the options apply
-by accident; the moment `WatchSound` was cleared, the voice fix vanished with it. Any measurement from a session
-without `WatchSound` set was taken on a game running at 20/8.
+voices. It went unnoticed because the diagnostic sessions had `sWatchSound` filled in, which made the options apply
+by accident; the moment `sWatchSound` was cleared, the voice fix vanished with it. Any measurement from a session
+without `sWatchSound` set was taken on a game running at 20/8.
 
 The log now prints the counts read back from memory, before and after the write, so an option that fails to apply
 shows up in one line rather than in a refusal rate three sessions later.
@@ -189,7 +189,7 @@ A log that ends at the audio summary instead of `Game closed normally.` means `D
   then the camera snapping in close near a wall would change which sounds pass it without the player moving. That
   would tie the audio intermittency to the widescreen camera snap, which is also still open. Hooking
   `IDirectSound3DListener::SetPosition` and comparing it with the camera position already logged by
-  `[Debug] LogCameras=1` would settle it in one session.
+  `[Debug] iLogCameras=1` would settle it in one session.
 - The engine's effect gate reports `sound system flags 00, so effects are REFUSED for every sound`. Understood
   well enough to work around, not well enough to explain.
 
@@ -560,7 +560,7 @@ That is the whole answer, and it is not a configuration problem or a RiotFix def
 are DSOAL announcing itself; the 64 refusals in the row below are the same library saying it has no DMOs.
 
 So the reporter's own summary is exactly right: DSOAL fixes the bug in his video and takes the reverb with it.
-Until RiotFix can speak EAX, DSOAL plus `[Audio] Reverb=0` is the configuration to recommend to anyone who has
+Until RiotFix can speak EAX, DSOAL plus `[Audio] sReverb=0` is the configuration to recommend to anyone who has
 the original fault.
 
 ### What it was costing, and the change
@@ -801,7 +801,7 @@ Whatever reverb this game is going to get, the game is not going to ask for it.
 ### The 3D listener the game hands to DirectSound (measured)
 
 `IDirectSound3DListener` slots 10 (SetAllParameters), 11 (distance factor), 12 (doppler), 13 (orientation), 14
-(position) and 15 (rolloff) are watched read-only from `[Debug] LogAudio`. What a play session showed:
+(position) and 15 (rolloff) are watched read-only from `[Debug] iLogAudio`. What a play session showed:
 
 - In the menu the position is 0,0,0 and the direction (0,0,1) with up (0,1,0), and stays so.
 - In play the position is in the hundreds of thousands to a million units (for example 916049, 202613, -1103913)
@@ -827,7 +827,7 @@ Recommended: the DSOAL package without HRTF.
 
 ### The reverb through EAX, in play
 
-DSOAL without HRTF, `Reverb=stonecorridor`: `reverb "stonecorridor" set through EAX 3.0 (level -1000, decay 2.70 s):
+DSOAL without HRTF, `sReverb=stonecorridor`: `reverb "stonecorridor" set through EAX 3.0 (level -1000, decay 2.70 s):
 ok`, 0 `SetFX` calls, no sound moved into software for it, 148 sounds asked to play and 0 failed. Judged good by ear.
 The Windows path puts a Waves reverb on each 3D sound (49 `SetFX` in one session), which carries the environment
 approximately; EAX sends it once.
@@ -855,7 +855,7 @@ neither applies, which is why that setting never showed the delay.
 object's slot 2 (`FUN_00449AD0`, "is `+0xC4` set") says yes it subtracts `DAT_005E62E0` (0.5f) before comparing with the
 duration (`[+0x36]`, read from the sound's definition by `FUN_00442730`). Every sound with a second buffer lived 0.5 s
 more. The conditional jump after the slot 2 call (`74 31`) becomes an unconditional one (`EB 31`). Measured: the
-dialogue sequence `0056`...`0060` follows within about 190 ms of the box-off timing. `[Audio] FixVoiceEndDelay`.
+dialogue sequence `0056`...`0060` follows within about 190 ms of the box-off timing. `[Audio] iFixVoiceEndDelay`.
 
 ### Hold 2: two and a half seconds (FUN_00448E90, patched at 0x448F15)
 
@@ -877,7 +877,7 @@ because nothing else explains the log.
 
 The fix turns the second test into an unconditional jump (`75 13` becomes `EB 13` at `0x448F15`), to the same target
 the game takes when the countdown is zero, so the sound is released when it ends, as with the box off.
-`[Audio] FixSoundTailHold`. Bytes at `0x448F0E` and `0x448F2A` are checked first.
+`[Audio] iFixSoundTailHold`. Bytes at `0x448F0E` and `0x448F2A` are checked first.
 
 Measured with it (0.6.28zd, the same scene, box on, log on): `000a0458` to `000a045f` 718 ms (box off: 687 ms; before:
 2500 ms); no short sound released at the 2.5 s mark (47 of 47); cut-off one-shots 23 of 78 (box off: 26 of 76);
@@ -905,7 +905,7 @@ Measured (logs of 0.6.29a and 0.6.29b, DSOAL, "Use 3D Sound Buffers" on):
   hypothesis that the level is a per-sound send tied to the buffer's volume is refuted: a buffer kept volume -1155
   while the room moved.
 - After the ramp the room level is about -3176 mB (decay 2.50 s, reflections -611 at 15 ms, reverb 83 at 17 ms): very
-  quiet. Heard in play: with the game's own level it was inaudible; with +2500 mB (`EngineReverbBoost`) it sounds right.
+  quiet. Heard in play: with the game's own level it was inaudible; with +2500 mB (`iEngineReverbBoost`) it sounds right.
   The PS2 version's reverb is discreet as well.
 - Not known: where the ramp starts and why it stops there, and whether other levels ask for other templates (only one
   level was played). The caller chain in the log came out empty, so the writer's address was not found.

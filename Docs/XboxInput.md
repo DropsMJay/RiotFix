@@ -64,7 +64,7 @@ It reads `XInputGetState` and writes 27 floats, 0 to 1:
 
 **Stick dead zone:** each axis is divided by 32767; an axis under 0.3 is zeroed; then the stick's length is taken,
 and if it is 0.3 or less both axes are 0, otherwise both are scaled by `(length - 0.3) x 1.4286 / length`. That is
-a radial dead zone of 0.3 with the rest rescaled to 0..1 (1.4286 = 1 / 0.7). RiotFix's current `DeadZone` is a plain
+a radial dead zone of 0.3 with the rest rescaled to 0..1 (1.4286 = 1 / 0.7). RiotFix's current `iDeadZone` is a plain
 per-axis cut with no rescale.
 
 **Press thresholds (slot 9):** 0.2 for buttons, d-pad and clicks; 0.55 for the triggers; 0 for the stick halves.

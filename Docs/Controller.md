@@ -222,7 +222,7 @@ session below, so read the base from the module list each time).
   inside the fire routine, writing 0.
 - Setting bit 0x40 of the flags word by hand in a running game made the aim assist work (reported; no details taken).
 
-**RiotFix:** `[Controller] AimAssist=1` (`Source/RiotAimAssist.c`) sets the bit once the library is loaded, after
+**RiotFix:** `[Controller] iAimAssist=1` (`Source/RiotAimAssist.c`) sets the bit once the library is loaded, after
 checking that the `test byte ptr [word], 0x40` at +0x284E6 is the expected one, and sets it again if something
 clears it (and logs that). The Suffering only. First built in 0.6.28l. Proven in play in 0.6.33 (Ties That Bind confirmed; it is the same switch in both games).
 

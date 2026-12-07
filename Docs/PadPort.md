@@ -128,7 +128,7 @@ afterwards: a single four-byte value still pointing into the old array and the w
 appended, and installs it at +0x28, rebuilding it whenever the game replaces that table with one of its own.
 
 **Layouts:** ten of them, the five Xbox tables renumbered to PC action ids (`Docs/XboxInput.md` section 6) and the
-five PS2 ones RiotFix already uses, chosen by `[Controller] Layout`.
+five PS2 ones RiotFix already uses, chosen by `[Controller] sLayout`.
 
 **Rumble** needs nothing but the pad: the engine's mixer already calls slot 19 on every device in the array
 (`0x40FAC1`), so our slot 19 passes the two motor levels to `SDL_RumbleGamepad`, in the console's order and with the
@@ -148,7 +148,7 @@ paths exist and `[Controller] Native` chooses.
 
 ## 4. Order of work, with the test that closes each stage
 
-0. **Measure in play** (`[Debug] LogBindings`): log the live records of a few actions with their Low and High, the
+0. **Measure in play** (`[Debug] iLogBindings`): log the live records of a few actions with their Low and High, the
    three fields the manager fills in each array entry, and which of +0x28 / +0x2C is free. Read-only; nothing to
    break. *Closes when the log answers all three questions.*
 1. **Move the array** to three entries, the third holding a pad with 27 inputs filled from SDL, with no record
@@ -196,12 +196,12 @@ with an unsigned `jae` refuses device 2 and above and still refuses -1. The bran
 record and landing there reads it again forever. That cost one build and a hang that took the task manager -
 harmless in the original, where the test never matched, and an endless loop the moment it matches something real.
 Three byte values change, no instruction moves, no assembly is written. Hints name the keyboard, as they did
-before the pad existed. `[Controller] FixHintDeviceList=0` puts the fault back.
+before the pad existed. `[Controller] iFixHintDeviceList=0` puts the fault back.
 
 **What it took, and what it refused.** Seven explanations were tried and refused by test before this one: the
 number of records; records moving when ours are inserted; a text buffer overrun; the forty-by-three hint matrix
 (hooked, and the crash survived); nameless rows (`NameStringId` gave every input a real string and the crash
-stayed); the input itself (`ForceCode`, `SwapSticks`); and one picture drawn for a stick pair (`SplitWalkSticks` -
+stayed); the input itself (`ForceCode`, `iSwapSticks`); and one picture drawn for a stick pair (`SplitWalkSticks` -
 the interface atlas, texture 5_014c, does hold a stick icon, but splitting the pair across two sticks changed
 nothing). What found it was comparing with the Xbox build, which has a pad and therefore a working version of the
 same path - and that comparison is what showed the expander was in the executable all along.
@@ -233,7 +233,7 @@ same path - and that comparison is what showed the expander was in the executabl
    stick reporting 1 would pin the speed at zero for the keyboard too, and walking on foot would break the moment
    a pad was plugged in. Reporting 0 at rest leaves the keyboard's own walk key deciding. This is also why the
    walk value is an input of its own (`PadWalkAmount`, index 27) rather than a reuse of the stick-magnitude
-   input, which must keep reporting the magnitude itself. `[Controller] AnalogWalk=0` goes back to always running.
+   input, which must keep reporting the magnitude itself. `[Controller] iAnalogWalk=0` goes back to always running.
 6. ~~**The input names for the game's own help text.**~~ **Closed in play.** The list array is RiotFix's own with
    room for three devices (section 7), slot 14 is ours, and the two calls that turn a string handle into text are
    answered from the plugin per pad family (section 7b). What remains under this heading is the layouts: **the
@@ -256,7 +256,7 @@ same path - and that comparison is what showed the expander was in the executabl
      at load is not enough
 
    *Closes when a hint on a DualSense draws the Cross glyph with no bleed, and the same build spells the same
-   button with `[Controller] ButtonNames=off`.*
+   button with `[Controller] sButtonNames=off`.*
 
 ## 7. Why the pad was not named in a hint, and what it took (measured, closed in play)
 
@@ -283,7 +283,7 @@ A hint that names an action - "Use Mouse4, Enter or E to open lockers." - is bui
 Two things follow.
 
 **The pad was skipped on purpose, and that was ours.** The lists are growable, so their size was never the limit;
-what is limited is how many of them there are. `[Controller] FixHintDeviceList` bought safety by refusing device
+what is limited is how many of them there are. `[Controller] iFixHintDeviceList` bought safety by refusing device
 2 and above, so the pad was never collected and never named. **Closed in play in 0.6.28**: the array is now
 RiotFix's own with room for three devices, the guard is raised to match, and a hint names the pad. What follows is
 the measurement that got there, kept because the arithmetic is the whole of the work.
@@ -570,7 +570,7 @@ Three joiners in three hints, the comma and the "or" in the right places, which 
 
 **The families.** `SDL_GetGamepadButtonLabel` on the south face button answers A, B or Cross, which is the whole
 family test - one reading of one button. Four sets of words are carried in the plugin (generic, Xbox,
-PlayStation, Nintendo), and `[Controller] ButtonNames` overrides the answer or turns the naming off. The game's
+PlayStation, Nintendo), and `[Controller] sButtonNames` overrides the answer or turns the naming off. The game's
 own table cannot serve: its 25 controller entries are PlayStation 2 wording in the PC file, and the Xbox file's
 replacements are not swappable, since L1 and L2 are a shoulder and a trigger on the PS2 and the two builds give
 those four ids to different buttons.
@@ -629,7 +629,7 @@ The same, with its own numbers (array `0x6156E8`, speed action `0x400`, slots on
   `RiotPad.c` means RiotFix's own `calloc`. A deduction from the code: the play test closes it, in particular opening
   and accepting the Controls screen after our table is in, which makes the rfl rebuild and `InstallRecords` redo ours.
 - **Action ids** (the Keyboard controls screen against the default bindings in the log, key by key; "play" = also
-  seen changing in a `LogActions` test in play): MoveForward 0x3F7, MoveBack 0x3F8, StrafeLeft 0x3FE, StrafeRight 0x3FF
+  seen changing in a `iLogActions` test in play): MoveForward 0x3F7, MoveBack 0x3F8, StrafeLeft 0x3FE, StrafeRight 0x3FF
   (arrows and W S A D; play), RunWalk 0x400 (Left Shift; play), Crouch 0x3FB (C; play), RangeAttack 0x3EA (Q), NextThrown
   0x3F4 (X), Reload 0x3F5 (R), Use 0x3EC (E, Return, mouse button 4), ToggleFlashlight 0x3F6 (F), Insanity 0x3EE (V),
   Examine 0x3ED (Left Control), Map 0x41D (2), Documents 0x41E (1), Archives 0x41F (4), Next/Previous Screen 0x44B/0x44C
@@ -705,7 +705,7 @@ The same, with its own numbers (array `0x6156E8`, speed action `0x400`, slots on
 - **The camera in play** is the mouse's four inputs on 0x401, 0x402, 0x3F9 and 0x3FA (set mode 1; the rfl's switch binds
   device 1 codes 0, 1, 2 and 3 to them in that order), and the menu cursor is 0x423 to 0x426 (mode 0), the same four codes.
   From which codes read together I deduced that 0x401 and 0x402 were left and right and 0x3F9 and 0x3FA up and down; **the
-  play test of 0.6.31d refuted it**: with `TtbLook=0x3F9,0x3FA,0x401,0x402` (up, down, left, right) the pad's up and
+  play test of 0.6.31d refuted it**: with `sTtbLook=0x3F9,0x3FA,0x401,0x402` (up, down, left, right) the pad's up and
   down turned the camera left and right and left and right looked up and down. So **0x3F9 and 0x3FA are the horizontal
   pair and 0x401 and 0x402 the vertical one**; the sign inside each pair is not known yet. The mouse gives values well above 1 (up to 5.9 in one frame), the pad at most 1.
 - **Records are six dwords here and five in The Suffering**, so `RiotPad.c` walks a table by `RecordSize`; the

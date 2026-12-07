@@ -1,7 +1,7 @@
 # Files the game opens - DRAFT (0.6.28q, not compiled, not tried)
 
 Purpose: before writing a loader that swaps whole package files (.odu, .fdu, .tdu ...) for copies in `mods\`, find out
-how the game reaches them. `[Debug] LogFiles=1` writes to `RiotFix.log` (`Source/RiotFiles.c`):
+how the game reaches them. `[Debug] iLogFiles=1` writes to `RiotFix.log` (`Source/RiotDiagnostics.c`, part "Which files the game opens"):
 - each open: name, access, share, disposition, handle, size (or the error);
 - the first 4 reads of each file: bytes asked and position; on close: reads and bytes in all;
 - each `CreateFileMapping` of a watched file.
@@ -25,7 +25,7 @@ how the game reaches them. `[Debug] LogFiles=1` writes to `RiotFix.log` (`Source
 Play one level, close the game, and look for lines starting `[files]`. The ones to send back: the package files
 (any `.odu`, `.fdu`, `.tdu`, `.xdu`, `.sdu`, `.lvl`, `.rfl` that appear), with their reads.
 
-## Seen in play (0.6.28s, `LogFiles=1`, The Suffering, one level)
+## Seen in play (0.6.28s, `iLogFiles=1`, The Suffering, one level)
 - Every package is a set of files named `<Package>.<ext>` with the same stem, next to each other: `.db` (about 100 to
   300 bytes, read one byte at a time), then `.odu`, `.mdu`, `.tdu`, `.adu`, `.sdu`, `.qdu`, `.xdu`, `.vdu`, `.ldu`,
   `.wdu`, `.fdu`. Not every package has every extension: `.fdu` exists only for `Interface` here (3130 bytes).
