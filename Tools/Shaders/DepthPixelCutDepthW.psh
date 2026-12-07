@@ -1,0 +1,13 @@
+ps_2_0
+; The same cut without texkill: a pixel whose texture alpha is not above the reference gets the colour and the depth of "nothing" (c2 = 1, 1, 1, 1), which the cleared map already has, so it changes nothing there.
+dcl t0
+dcl_2d s0
+texld r1, t0, s0
+add r2, r1.w, c1.x
+rcp r3, t0.w
+mul r3, t0.z, r3
+mul r0, t0.w, c0.x
+cmp r0, r2, r0, c2
+cmp r3, r2, r3, c2
+mov oDepth, r3.x
+mov oC0, r0

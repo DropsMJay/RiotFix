@@ -1,0 +1,8 @@
+ps_2_0
+; Diagnostic only (0.6.51r): the 0.6.51q layout (two interpolators, the read from t1) without the subtraction and the kill.
+dcl t0
+dcl t1.xy
+dcl_2d s0
+texld r1, t1, s0
+mul r0, t0.w, c0.x
+mov oC0, r0

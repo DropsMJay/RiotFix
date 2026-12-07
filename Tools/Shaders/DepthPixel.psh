@@ -1,0 +1,5 @@
+ps_2_0
+; Writes the distance along the flashlight (clip w) divided by the reach, which arrives in c0.x, into every channel.
+dcl t0
+mul r0, t0.w, c0.x
+mov oC0, r0

@@ -1,0 +1,26 @@
+; Per-pixel directional light, 1 light(s). Written by Tools/MakeDirectionalLight.py: change that, not this.
+; t0 = texture coordinates, t1 = object-space normal, v0 = the vertex colour without the directional lights (half scale).
+; c(2i) = direction, c(2i+1) = colour; c6 = (0.5, gain, 0, 1); c7 = ceiling (c82 * 0.5); c8 = (alpha from texture, alpha from vertex colour, 0, 0).
+ps_2_0
+dcl t0.xy
+dcl t1
+dcl v0
+dcl_2d s0
+texld r0, t0, s0
+nrm r6, t1
+mov r5, v0
+dp3 r1.x, r6, c0
+max r1.x, r1.x, c6.z
+mul r1.x, r1.x, c6.x
+mad r5.xyz, c1, r1.x, r5
+min r5, r5, c7
+mul r0.xyz, r0, r5
+mul r0.xyz, r0, c6.y
+add r7.w, r0.w, -c6.w
+mul r7.w, r7.w, c8.x
+add r7.w, r7.w, c6.w
+add r7.z, v0.w, -c6.w
+mul r7.z, r7.z, c8.y
+add r7.z, r7.z, c6.w
+mul r0.w, r7.w, r7.z
+mov oC0, r0

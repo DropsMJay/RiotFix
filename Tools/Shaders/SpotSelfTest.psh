@@ -1,0 +1,9 @@
+; The smallest pixel shader RiotFix needs to know the device takes one of ours: the texture times the vertex colour,
+; which is what the game's fixed-function stage 0 does (MODULATE of texture and diffuse).
+ps_2_0
+dcl t0.xy
+dcl v0
+dcl_2d s0
+texld r0, t0, s0
+mul r0, r0, v0
+mov oC0, r0

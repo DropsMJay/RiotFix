@@ -1,6 +1,7 @@
 @echo off
 rem Builds RiotFix with MinGW-w64 (i686), the Windows twin of Build.sh.
-rem Output: Build\dinput8.dll and Build\RiotFix.asi (the same file under two names).
+rem Output: Build\dinput8.dll and Build\RiotFix.asi (the same file under two names), and the launcher,
+rem Build\RiotFixLauncher.exe (see Docs\Launcher.md).
 rem Pass "debug" to keep the symbols (used to check hook calling conventions with objdump).
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
@@ -38,7 +39,7 @@ if not defined Compiler (
     exit /b 1
 )
 
-set "Sources=Source\RiotFix.c Source\RiotCore.c Source\RiotMemory.c Source\RiotRendering.c Source\RiotShader.c Source\RiotSystem.c Source\RiotDisplay.c Source\RiotAccessibility.c Source\RiotWindow.c Source\RiotAudio.c Source\RiotSdl.c Source\RiotInput.c Source\RiotPad.c Source\RiotTiming.c Source\RiotTexture.c Source\RiotTextureFormat.c Source\RiotDevice.c Source\RiotFiles.c Source\RiotTrap.c Source\RiotSettings.c Source\RiotAimAssist.c Source\RiotButtons.c Source\RiotButtonAtlas.c Source\RiotDiagnostics.c"
+set "Sources=Source\RiotFix.c Source\RiotCore.c Source\RiotMemory.c Source\RiotRendering.c Source\RiotShader.c Source\RiotSystem.c Source\RiotDisplay.c Source\RiotAccessibility.c Source\RiotAudio.c Source\RiotSdl.c Source\RiotInput.c Source\RiotPad.c Source\RiotTexture.c Source\RiotTextureFormat.c Source\RiotModel.c Source\RiotDevice.c Source\RiotSettings.c Source\RiotAimAssist.c Source\RiotFog.c Source\RiotAntiAlias.c Source\RiotVertexShader.c Source\RiotLightTrace.c Source\RiotPixelLight.c Source\RiotLightShader.c Source\RiotFlashlightShadow.c Source\RiotPixelShaderData.c Source\RiotButtons.c Source\RiotButtonAtlas.c Source\RiotDiagnostics.c"
 
 rem The C sources are compiled as C by the C compiler, one object each, then everything is linked.
 if not exist Build\obj mkdir Build\obj
@@ -52,7 +53,28 @@ for %%S in (%Sources%) do (
 if errorlevel 1 goto Failed
 
 copy /y Build\dinput8.dll Build\RiotFix.asi >nul
-echo Built RiotFix %Stamp% with %Compiler%  --^>  Build\dinput8.dll and Build\RiotFix.asi
+
+rem The launcher is a separate program, built from its own folder (the shell script says why it is 32-bit). Its
+rem manifest is a resource made by windres, which sits beside the compiler.
+set "LauncherSources=Launcher\Launcher.c Launcher\LauncherGame.c Launcher\LauncherIni.c Launcher\LauncherOptions.c Launcher\LauncherDisplay.c Launcher\LauncherNames.c"
+set "LauncherObjects="
+for %%S in (%LauncherSources%) do (
+    %Compiler% -O2 -Wall -Wextra -municode -DUNICODE -D_UNICODE -c "%%S" -o "Build\obj\%%~nS.o"
+    if errorlevel 1 goto Failed
+    set "LauncherObjects=!LauncherObjects! Build\obj\%%~nS.o"
+)
+set "Windres=%Compiler:gcc=windres%"
+where "%Windres%" >nul 2>&1
+if errorlevel 1 (
+    echo Build.bat: %Windres% was not found, so the launcher is built without its manifest.
+) else (
+    %Windres% -O coff -I Launcher -i Launcher\Launcher.rc -o Build\obj\LauncherResource.o
+    if errorlevel 1 goto Failed
+    set "LauncherObjects=!LauncherObjects! Build\obj\LauncherResource.o"
+)
+%Compiler% -mwindows -municode %Strip% -static-libgcc -o Build\RiotFixLauncher.exe !LauncherObjects! -lcomctl32 -lcomdlg32 -luxtheme -lshell32 -luser32 -lgdi32
+if errorlevel 1 goto Failed
+echo Built RiotFix %Stamp% with %Compiler%  --^>  Build\dinput8.dll, Build\RiotFix.asi and Build\RiotFixLauncher.exe
 endlocal
 exit /b 0
 

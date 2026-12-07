@@ -1,0 +1,75 @@
+; Per-pixel directional (1) and point (4) lights. Written by Tools/MakeDirectionalLight.py: change that, not this.
+; t0 = texture coordinates, t1 = object-space normal, t2 = object-space position, v0 = the vertex colour without the lights (half scale).
+; c0 .. c9 = the lights (2 each, directional first), c10 = (0.5, gain, 0, 1), c11 = ceiling (c82 * 0.5), c12 = (alpha from texture, alpha from vertex colour, 0, 2).
+ps_2_x
+dcl t0.xy
+dcl t1
+dcl t2
+dcl v0
+dcl_2d s0
+texld r0, t0, s0
+nrm r6, t1
+mov r5, v0
+dp3 r1.x, r6, c0
+max r1.x, r1.x, c10.z
+mul r1.x, r1.x, c10.x
+mad r5.xyz, c1, r1.x, r5
+add r1.xyz, c2, -t2
+dp3 r2.x, r1, r1
+rsq r2.y, r2.x
+mul r3.xyz, r1, r2.y
+dp3 r2.z, r6, r3
+max r2.z, r2.z, c10.z
+mul r2.y, r2.y, r2.y
+mul r4.x, r2.y, c2.w
+min r4.x, r4.x, c12.w
+mul r4.x, r4.x, r2.z
+mul r4.x, r4.x, c10.x
+mad r5.xyz, c3, r4.x, r5
+add r1.xyz, c4, -t2
+dp3 r2.x, r1, r1
+rsq r2.y, r2.x
+mul r3.xyz, r1, r2.y
+dp3 r2.z, r6, r3
+max r2.z, r2.z, c10.z
+mul r2.y, r2.y, r2.y
+mul r4.x, r2.y, c4.w
+min r4.x, r4.x, c12.w
+mul r4.x, r4.x, r2.z
+mul r4.x, r4.x, c10.x
+mad r5.xyz, c5, r4.x, r5
+add r1.xyz, c6, -t2
+dp3 r2.x, r1, r1
+rsq r2.y, r2.x
+mul r3.xyz, r1, r2.y
+dp3 r2.z, r6, r3
+max r2.z, r2.z, c10.z
+mul r2.y, r2.y, r2.y
+mul r4.x, r2.y, c6.w
+min r4.x, r4.x, c12.w
+mul r4.x, r4.x, r2.z
+mul r4.x, r4.x, c10.x
+mad r5.xyz, c7, r4.x, r5
+add r1.xyz, c8, -t2
+dp3 r2.x, r1, r1
+rsq r2.y, r2.x
+mul r3.xyz, r1, r2.y
+dp3 r2.z, r6, r3
+max r2.z, r2.z, c10.z
+mul r2.y, r2.y, r2.y
+mul r4.x, r2.y, c8.w
+min r4.x, r4.x, c12.w
+mul r4.x, r4.x, r2.z
+mul r4.x, r4.x, c10.x
+mad r5.xyz, c9, r4.x, r5
+min r5, r5, c11
+mul r0.xyz, r0, r5
+mul r0.xyz, r0, c10.y
+add r7.w, r0.w, -c10.w
+mul r7.w, r7.w, c12.x
+add r7.w, r7.w, c10.w
+add r7.z, v0.w, -c10.w
+mul r7.z, r7.z, c12.y
+add r7.z, r7.z, c10.w
+mul r0.w, r7.w, r7.z
+mov oC0, r0

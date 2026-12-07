@@ -1,0 +1,9 @@
+ps_2_0
+; As DepthPixel.psh, but a pixel whose texture alpha is not above the game's own alpha reference is not drawn (c1.x = minus (reference + 0.5), in units of 1 / 255; the game tests alpha > reference). The texture coordinate rides in t0.xy (0.6.51r), so the shader declares one interpolator, as DepthPixel.psh does.
+dcl t0
+dcl_2d s0
+texld r1, t0, s0
+add r2, r1.w, c1.x
+texkill r2
+mul r0, t0.w, c0.x
+mov oC0, r0

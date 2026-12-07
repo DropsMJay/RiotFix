@@ -1,0 +1,9 @@
+ps_2_0
+; Diagnostic only (0.6.51t): the texture read and a kill on the alpha itself, with no arithmetic.
+dcl t0
+dcl_2d s0
+texld r1, t0, s0
+mov r2, r1.w
+texkill r2
+mul r0, t0.w, c0.x
+mov oC0, r0

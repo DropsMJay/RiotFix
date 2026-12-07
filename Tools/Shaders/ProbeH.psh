@@ -1,0 +1,9 @@
+ps_2_0
+dcl t0.xy
+dcl t1.xyz
+dcl v0
+dcl_2d s0
+texld r0, t0, s0
+mov r1, c0
+sub r2.xyz, r1.xyz, r1.xyz
+mov oC0, r0

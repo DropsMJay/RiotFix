@@ -1,0 +1,11 @@
+ps_2_0
+; Shows the depth map in a corner of the screen: white near the flashlight, grey far, dark blue where nothing was drawn.
+; c0 = (1, 0.9999), c1 = the colour of "nothing drawn".
+dcl t0.xy
+dcl_2d s0
+texld r0, t0, s0
+add r1, c0.x, -r0.x
+mov r1.w, c0.x
+add r2, r0.x, -c0.y
+cmp r3, r2.x, c1, r1
+mov oC0, r3

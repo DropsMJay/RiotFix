@@ -1,0 +1,355 @@
+0.3.8: dois consertos nos menus. O cursor do mouse nao sumia mais ao usar o controle: quem percebia o controle
+sendo usado era o caminho das teclas falsas, que o controle nativo desliga. Agora quem percebe e o caminho comum
+aos dois. E entrar num item de menu nao funcionava: alem de confirmar (acao 0x402), o motor tem uma acao propria
+para abrir o item, que o teclado alcanca com o Enter; na tabela do Xbox ela esta ligada ao botao de confirmar e ao
+Start, e agora tambem aqui. De quebra, o analogico direito passa a rolar listas longas, como a rodinha do mouse faz.
+
+0.3.7: os botoes estavam no esquema do Xbox, nao no do PS2. Os cinco esquemas do PS2 voltaram a ser os principais,
+com o Double Stick como padrao (R1 ataca, R2 pula, L1 arremessa, L2 recarrega, X usa, O vida, quadrado primeira
+pessoa, triangulo insanidade), e os cinco do Xbox ficam ao lado deles com "xbox" na frente do nome. O Single Stick
+volta a andar com um analogico so, com os gatilhos andando de lado.
+
+0.3.6: o controle so funcionava nos menus. O motor guarda um estado por dispositivo e so le os que estao no estado
+2. Quem define esse estado e a resposta da funcao "abrir" (slot 6), e a nossa respondia 1: o controle comecava no
+estado 2, porque a funcao de iniciar responde 2, e funcionava; ao carregar uma fase o motor devolvia os dispositivos
+ao estado 0, o controle subia ate o estado 1 e parava ali, e dali em diante nunca mais era lido. Agora ela responde
+2. O diagnostico veio do log novo, que conta quantas vezes o motor leu o controle: "read the pad 0 times" com o
+controle marcando 1.000.
+
+0.3.3: na 0.3.2 o controle so funcionava nos menus. As ligacoes dele entram junto do grupo de registros que o jogo
+ja tem para cada acao, e o teste de "este e o primeiro grupo desta acao" olhava os registros anteriores a linha em
+vez dos anteriores ao grupo: como os registros de um mesmo grupo sao da mesma acao, toda acao com mais de uma tecla
+- andar, atacar, usar, confirmar - era tratada como se ja tivesse aparecido antes, e ficava sem o controle. Das 33
+ligacoes, entravam 15. Corrigido, e agora o RiotFix confere uma por uma depois de montar a tabela: se alguma ficar
+de fora, ele escreve no log qual acao e, em vez de deixar um botao mudo.
+
+0.3.2: etapa 3 do controle nativo. O controle agora joga pelo motor: as ligacoes dele entram na tabela que o jogo le,
+ao lado das teclas, no esquema Double Stick do console. As teclas falsas da 0.2.x saem de cena quando isso esta
+ligado; a tabela e construida na memoria do proprio jogo e refeita se o jogo trocar a dele, para quem edita os
+controles no menu nao perder nem as teclas nem o controle. iSwapSticks e as inversoes do [Controller] continuam
+valendo, agora pelos proprios registros do motor.
+
+0.3.1: o controle nativo da 0.3.0 travava o jogo. Das 30 referencias que o executavel faz a lista de dispositivos,
+uma ficou de fora: o fim do laco em 0x40BC50, que e justamente o laco que da a cada dispositivo o seu estado, o seu
+numero de entradas e os seus buffers. Com o fim apontando para o lugar antigo, ele rodava so para o teclado e o
+mouse ficava sem nada. Corrigido, e agora o RiotFix varre o codigo do jogo depois de reapontar: se sobrar uma unica
+referencia a lista antiga, ele desfaz tudo e escreve no log em vez de deixar o jogo em um estado meio trocado.
+Tambem confere, antes de escrever, que cada lugar contem o endereco esperado.
+
+0.3.0: etapa 1 do controle nativo (Docs/PadPort.md). O controle passa a ser um dispositivo de entrada do proprio
+motor, ao lado do teclado e do mouse, que e como os consoles o liam. A lista de dispositivos do jogo so tinha lugar
+para dois e o que vem depois dela e dado de outra coisa, entao o RiotFix poe uma copia de tres lugares na memoria
+dele e reaponta as 29 referencias do executavel, todas operandos de instrucoes. Nada esta ligado ao controle ainda,
+entao o jogo joga igual; [Debug] iLogBindings mostra o que o motor montou para ele. [Controller] iNativeDevice=0
+desliga.
+
+0.2.9: comeco do suporte a controle nativo (Docs/PadPort.md). Nada muda no jogo: a opcao nova [Debug] iLogBindings
+escreve no log o que o motor guarda sobre a entrada - as teclas ligadas a cada acao, com a faixa pela qual o motor
+passa cada valor, os campos que ele mantem para cada dispositivo de entrada, e cada entrada de cada dispositivo na
+primeira vez que ela le algo. Sao as medidas que faltavam para por o controle como dispositivo de verdade, no lugar
+das teclas falsas de hoje.
+
+0.2.8: controle nos menus como no console. O analogico esquerdo passa a funcionar como o direcional (setas) em vez
+de mover o cursor do mouse, e o cursor desenhado pelo jogo some enquanto o controle e o ultimo a ser usado, voltando
+assim que o mouse se mexe ou um botao do mouse e apertado. O desenho do cursor e pulado na mesma chamada que o RiotFix
+ja usa para dar a ele o tamanho da tela; o jogo nao le o resultado dela.
+
+0.2.7: os consertos sem motivo para serem desligados ficam sempre ligados e saem do RiotFix.ini: iSkipFrameDebugOutput,
+iSkipRegistryFlush, iSkipDirectPlayCheck, iFixDiskSpace, iConventionalMessageLoop, iWaitInConfigurationDialog,
+iAllResolutions, iDpiAware, iFixFrontBufferCopy, iFixInventoryIcons, iPreciseTime, iCursorDirect, iCursorPreciseTime,
+iSoftwareBuffers, iFixUnplacedSounds, iCarryEngineReverb, iFixLoadingDeadlock, iCrashLog e [Sdl] iEnable. Voices e
+iThreeDimensionalVoices ficam em 64 e 32, e fAudibleDistance em 1000000, os valores que os testes mostraram. Cada um
+ainda le a chave antiga: quem precisar desligar um deles acrescenta a chave com 0. O controle vem ligado; o SDL3.dll
+precisa ficar ao lado do RiotFix (sem ele, tudo funciona, menos o controle).
+
+0.2.6: o botao X (Usar) apertava LAlt. A tabela em Suffering.rfl 0x10167520 e so a de fabrica (Usar = LAlt,
+botao 9 do mouse, Enter); o jogo le as teclas do jogador em duas tabelas do gerenciador de entrada (+0x28, depois
++0x2C), como mostra a propria busca do motor (PIH 0x40C3D0, TTB 0x40D8B0). Os botoes agora leem dali, do mesmo jeito,
+e passam a funcionar tambem no Ties That Bind (registros de 24 bytes la, 20 no PIH).
+
+0.2.5: botoes do controle. O motor pergunta pelos eixos a cada quadro, mas por uma acao de botao so depois que
+uma tecla dela desceu, e por algumas (Recarregar) nunca pergunta; todos esses caminhos leem o mesmo bloco de 256
+bytes do teclado. Entao cada botao segurado vira a tecla que o jogador ligou a acao dele, lida a cada quadro da tabela
+de controle viva na memoria (Suffering.rfl 0x10167520), e e marcada como apertada nesse bloco. Os eixos X dos dois
+analogicos estavam invertidos: a tabela de controle mostra 0x40F em A e 0x40B em Num 4, os dois do lado esquerdo.
+
+0.2.3: corrigido o controle que nunca ligava. O SDL e iniciado de proposito no primeiro quadro e nao no DllMain,
+onde LoadLibrary trava no loader lock; mas a pergunta "ha um controle aberto?" era feita no DllMain, quando ainda
+nao ha nenhum, e a resposta negativa desligava o controle pela sessao inteira. Agora a pergunta e feita a cada
+quadro ate aparecer um pad, o que tambem pega um controle conectado com o jogo ja aberto.
+
+RiotFix 0.1.8 - The Suffering / The Suffering: Ties That Bind
+(English below)
+
+PT-BR
+-----
+Com loader de .asi (recomendado se o jogo já tem um):
+  copie RiotFix.asi, RiotFix.ini e SDL3.dll para a pasta onde ficam os outros .asi
+  (pasta do exe ou "scripts"). O .ini e o RiotFix.log ficam ao lado do .asi.
+Sem loader: copie dinput8.dll, RiotFix.ini e SDL3.dll para a pasta do exe.
+  Não use os dois ao mesmo tempo, e não sobrescreva um dinput8.dll que já exista
+  (ele pode ser o próprio loader de .asi).
+
+O mesmo arquivo serve para os dois jogos; ele reconhece qual é.
+Cada execução grava RiotFix.log com o que foi aplicado. Nenhum arquivo do jogo é modificado.
+Código-fonte: pasta Source (compilar com Build.sh, MinGW-w64 i686).
+RiotPatch.py: os mesmos ajustes de sombra e LOD gravados no exe, e a flag LAA (--laa). Guarda <exe>.orig.
+RiotFixLauncher.exe (pasta Launcher, Docs/Launcher.md): edita o RiotFix.ini, diz se o exe usa 2 ou 4 GB (flag LAA) e oferece ligar/desligar com backup <exe>.orig, e abre o jogo.
+
+Novidades da 0.1.0 (os dois jogos):
+  [Video] fDocumentsScale: a imagem de notas, fotos e mapas na tela de arquivo. O jogo a desenha bloco a bloco no
+  tamanho em pixels da textura, igual em qualquer resolucao, entao ela encolhe contra a tela conforme a resolucao
+  cresce: a mesma foto mede 508 pixels de altura em 1024x768 e em 1920x1080, 66% da tela na primeira e 47% na
+  segunda. Notas nao tem zoom nenhum, entao em 1080p ficavam ilegiveis. Agora ocupam 0.84 da altura, como nos
+  consoles, e a proporcao e mantida: com iOriginalHUDPos=1 a caixa 4:3 dividia so a largura e a imagem saia 0.75 mais estreita.
+  [Audio] fAudibleDistance: o motor recusa um som alem de um limite proprio de cerca de 102400 unidades, a nao ser
+  que o som esteja marcado como sempre audivel. Medido no mesmo lugar com os mesmos sons: 5 recusas em 14 com o
+  limite do jogo, 0 em 15 com esta opcao em 1000000.
+  [Video] iRefreshRate: a taxa de atualizacao pedida em tela cheia, em Hz. Modo janela nao e tocado.
+  [General] iShowVersion: a versao depois do nome do jogo na barra de titulo.
+  [Debug] iLogAllSounds: o registro de audio sem limite de linhas, e cada pedido de som que o motor faz ao proprio
+  sistema de som dele. Um som recusado pelo motor nunca chega a placa e nao deixava rastro em log nenhum.
+  Scripts/NameSounds.py: le os pacotes .sdu do jogo e escreve o pacote e o registro de cada som ao lado dos
+  tamanhos no RiotFix.log.
+  Corrigido: o ajuste da imagem nao era aplicado em Ties That Bind (endereco de vtable errado).
+
+Novidades da 0.0.9 (os dois jogos):
+  [Video] iMaxFrameRate: limite de quadros por segundo (padrão 60, 0 = sem limite). Acima de 60 o jogo tem defeitos
+  de jogabilidade. A espera dorme enquanto sobram mais de 2 ms e só o resto é em laço, então não ocupa um núcleo.
+  [Video] (módulo RiotDisplay): Borderless, a janela sem borda nem barra de título, do tamanho da resolução
+  escolhida e centrada (tela cheia não muda); iConfineCursorToScreen, o cursor preso à janela enquanto ela tem o foco;
+  iHideCursor, o cursor do Windows escondido sobre a janela; iIdleWhenInactive, o jogo dorme entre quadros com a
+  janela inativa em vez de ocupar um núcleo; Title, o texto da barra de título (o PIH deixava em branco).
+  [Interface]: o tamanho da interface, o tamanho do cursor e o contorno do texto ficam todos nesta seção, e no
+  código no módulo RiotAccessibility. fInterfaceScale substitui o [Widescreen] HudScale e o [Cursor] Scale: um valor
+  só (1 = o do jogo, até 3) para o HUD e para o cursor, que já vinha no tamanho da tela / 480. As opções de resposta
+  do cursor foram para [Mouse] como iCursorDirect e iCursorPreciseTime. A seção [Text] e a [Cursor] deixaram de existir.
+  fInterfaceScale funciona com [Video] iWidescreen=0; já fTPFOV e fFPFOV precisam de iWidescreen=1
+  (o log avisa quando foram pedidos sem ele).
+
+Novidades da 0.0.8 (os dois jogos):
+  [Video] iWidescreen: telas largas mostram mais nas laterais (Hor+) em vez de perder imagem em cima e embaixo.
+  fTPFOV: campo de visão horizontal da câmera de terceira pessoa, em graus (0 = o do jogo). No PIH
+  esse também é o ângulo da primeira pessoa, porque o jogo usa um só para as duas câmeras.
+  fFPFOV: o da primeira pessoa, que a TTB define à parte. Cutscenes não mudam.
+  O .ini traz a tabela dos ângulos originais (4:3) e do que o Hor+ faz com eles em 16:10, 16:9 e 21:9, com a conta
+  para qualquer outro formato. Em resumo: no 4:3 o PIH usa 67 graus horizontais, e a TTB 69 em terceira pessoa e 79
+  em primeira; usar esses valores mantém o enquadramento original numa tela larga.
+  Hud: elementos do HUD mantêm o tamanho 4:3 e ficam presos ao seu lado da tela; menus num quadro 4:3 centrado.
+  iFixInventoryIcons (PIH): os ícones 3D das armas no inventário são posicionados com os ângulos reais da câmera
+  (o jogo supõe outro ângulo, e o ícone caía fora do quadrado e sumia atrás do cenário).
+  iOriginalCutsceneFraming: durante as cutscenes o campo de visão volta ao do jogo, então a tela larga não mostra
+  mais nas laterais; o que ela corta é em cima e embaixo, onde as faixas pretas já estão. 0 = cutscenes alargadas.
+  iCinematicBlackBars: 1 = faixas pretas das cutscenes (original), 0 = sem faixas.
+  [Interface] iFontOutline: textos com sombra (HUD, legendas, itens) ganham um contorno uniforme no lugar da sombra
+  (fFontThickness, sOutlineColor, iOutlineShadow para manter a sombra também; iOutlineAll=1 contorna todo texto;
+  sOutlineSkipFonts: ids de fontes que ficam sem contorno, que o iLogHud=1 registra como "[font] ... id"; o padrão
+  00050003 é a fonte desenhada à mão dos menus).
+  [Interface] fInterfaceScale: tamanho do HUD, dos textos e do cursor durante o jogo (1 = o do jogo, até 3);
+  cada elemento cresce a partir do seu canto ou lado, a mira fica no centro e os menus não mudam. O cursor é
+  desenhado no tamanho da tela / 480 vezes esse valor, com suavização, e nos menus em 4:3 mantém a proporção.
+  [Mouse] iCursorPreciseTime: o cursor anda pelo tempo de quadro medido com precisão (o tempo do jogo vem do
+  GetTickCount e cerca de 1 quadro em 16 contava 31-32 ms, então o cursor pulava o dobro).
+  [Mouse] iCursorDirect: o cursor segue a leitura mais recente do mouse e para junto com ele (o jogo usava a maior das
+  últimas 10 leituras, e o cursor seguia andando por uns 5 quadros).
+  [Mouse] iPreciseTime: o tempo de cada quadro do mouse vem de um relógio preciso (o do jogo anda em degraus de
+  15,6 ms; quadros medidos como 0 ms perdiam o movimento e repetiam o anterior).
+  [Debug] iLogCameras=1: registra cada campo de visão que o jogo define nas câmeras e no renderizador (graus e
+  quem definiu), uma linha por mudança.
+  [Debug] iLogHud=1: registra quem desenha cada tipo de elemento 2D (para localizar o desenho do texto).
+  Hud: com o jogo pausado, o HUD continua preso às laterais atrás do menu de pausa (só o menu fica no quadro 4:3).
+  Hud (TTB): barra de vida, munição e painel da arma (a cena de interface da TTB) também ficam presos ao seu lado.
+  Hud: cada texto usa uma só âncora (antes, frases que atravessavam um terço da tela saíam partidas).
+  Método do FusionFix (ThirteenAG, MIT), reimplementado em C a partir dos executáveis originais.
+
+Novidades da 0.0.7 (os dois jogos, ligadas por padrão):
+  [Video] iAllResolutions: lista todas as resoluções da placa de vídeo, em tela cheia e em janela.
+  [Video] iDpiAware: o Windows não amplia a janela do jogo em telas com escala (125%, 150%...).
+  [Video] iFixFrontBufferCopy: uma cópia de tela sem textura é ignorada em vez de travar o jogo.
+  [General] iFixLoadingDeadlock: modelos e recursos sempre travados na mesma ordem (o carregamento podia congelar).
+  [General] iSkipIntro: pula o vídeo de logotipos da abertura.
+  Correções do FusionFix (ThirteenAG, MIT) reimplementadas em C a partir dos executáveis originais.
+
+Novidades da 0.0.6:
+  [Video] (os dois jogos, ligadas por padrão): o jogo trata todas as mensagens da janela a cada quadro (o
+  original trata só uma por quadro, além de teclado e mouse), o que evita o Windows marcar o jogo como "não
+  respondendo"; o diálogo Riot Engine Configuration espera por entrada em vez de ocupar um núcleo inteiro.
+  [Modding]: com iLogBudgetUse=1, o log mostra a memória do processo a cada fase carregada e ao fechar o jogo.
+
+Novidades da 0.0.5:
+  [Modding]: confirmado de onde vêm os orçamentos baixos: cada fase define os seus (objeto Level Properties).
+  O valor configurado no RiotFix vale sempre que a fase pedir menos.
+  Log: se dois processos do jogo rodarem da mesma pasta, o segundo grava em RiotFix.<id do processo>.log em vez
+  de embaralhar o log do primeiro.
+
+Novidades da 0.0.4:
+  [Modding]: o teste da 0.0.3 mostrou que, durante o jogo, algo baixa os orçamentos de Model, Texture, Animation e
+  Lighting para menos que o original. Agora toda troca de orçamento feita pelo jogo passa pelo RiotFix: o log mostra
+  quem fez, e um valor menor que o configurado é mantido no configurado. O log também mostra cada mudança de orçamento.
+
+Novidades da 0.0.3:
+  [General] (os dois jogos, ligadas por padrão): não manda a mensagem de depuração vazia de todo quadro; não força
+  a gravação do registro (RegFlushKey); cria o Direct3D sem carregar o DirectPlay (sem ele, no Windows 8+ o jogo
+  pode parar com "DirectX não instalado"); informa no máximo 2 GB de espaço livre (com muito espaço o jogo lê o
+  valor errado e pode recusar salvar). Ao fechar, o log conta quantas vezes cada correção agiu.
+
+Novidades da 0.0.2:
+  [Modding] (os dois jogos): aumenta o orçamento de cada cache de recursos do jogo (modelos, texturas, animações,
+  sons...). Quando um cache enche, o jogo descarrega e recarrega recursos. 0 = original; valores menores que o
+  original são recusados. iLogBudgetUse=1 registra no log o pico de uso de cada cache, para escolher os valores.
+
+Novidades da 0.0.1 (numeração recomeçada; continua a 1.3.4):
+  Nenhuma mudança de comportamento: mesmas correções, mesmos bytes conferidos, mesmas mensagens no log.
+  Código dividido em módulos (RiotFix.c, RiotCore, RiotRendering, RiotDiagnostics), cada um com sua tabela de
+  endereços PIH/TTB. Código e comentários só em inglês. Endereços conferidos nos exes originais do GOG.
+
+Novidades da 1.3.4:
+  The Suffering: travamentos no carregamento de texturas com Resolution acima de 256. O jogo tem um cache de
+  texturas de tamanho fixo (cerca de 10 MB) e cada sombra conta nele: 256 KB em 256, 4 MB em 1024. Com duas
+  sombras de 1024 o cache ficava cheio e o carregador reciclava texturas sem parar, até travar. Agora as sombras
+  contam no cache o mesmo que contariam em 256 (a memória de vídeo real continua sendo usada normalmente).
+  O log mostra o uso do cache na primeira sombra.
+  Código reorganizado (nomes em inglês, UpperCamelCase); mensagens do log em inglês; riot_patch.py virou RiotPatch.py.
+
+Novidades da 1.3.3:
+  Corrige o travamento da 1.3.2 na primeira sombra com Resolution acima de 256 (o gancho do render para
+  textura tirava um argumento a menos da pilha).
+
+Novidades da 1.3.2:
+  The Suffering: se a sombra for maior que o buffer de profundidade da tela, o RiotFix cria um buffer do tamanho
+  da sombra, como a Ties That Bind já faz. .dmp com a dbghelp do Windows.
+
+Novidades da 1.3:
+  [AdvancedVideo] iShadowCasters  - quem projeta sombra (só o jogador / personagens / todos), sem mexer no menu do jogo.
+  [AdvancedVideo] fShadowsMinAngle - ângulo mínimo da luz da sombra (o jogo força 45°; menos = sombras mais compridas).
+  Log de travamento com a memória livre do processo e se o exe tem LAA; o .dmp traz o mapa de memória.
+
+EN
+--
+With an .asi loader (recommended if the game already has one): copy RiotFix.asi and RiotFix.ini to the folder
+where the other .asi files are. Without one: copy dinput8.dll and RiotFix.ini to the exe folder. Do not use both,
+and do not overwrite an existing dinput8.dll (it may be the .asi loader itself).
+
+One file works for both games. Every run writes RiotFix.log. No game file is changed.
+Source: the Source folder (build with Build.sh). RiotPatch.py writes the same shadow/LOD changes into the exe and can set the LAA flag. RiotFixLauncher.exe (Launcher folder, Docs/Launcher.md) edits RiotFix.ini, shows whether the exe has 2 GB or 4 GB (LAA flag, with an <exe>.orig backup before changing it) and starts the game.
+
+0.1.8: a versao agora carrega a data e a hora do build, na primeira linha do log e no titulo da janela: "RiotFix
+0.1.8 (2026-11-13 18:12 -0300)". Dois builds da mesma versao deixam de ser indistinguiveis, o que importa quando uma
+correcao e testada varias vezes na mesma noite. O carimbo e escrito no fuso em que o projeto e trabalhado, com o
+deslocamento a vista, para bater com o relogio de quem testa e com as horas dentro do proprio log.
+
+0.1.7: [AdvancedVideo] iRenderAllPortals. O motor cula com zonas ligadas por portais, e um portal fechado interrompe o
+caminhamento: tudo alem dele deixa de ser desenhado. Porta fechada ja e tratada - ela abre o portal dela assim que
+comeca a girar - mas uma grade fechada e um portal fechado atraves do qual se enxerga, e as listas de visibilidade
+escritas a mao nas fases so remendam parte desses casos. Medido em 1a PrisonDeathRow: a lista de uma cela tem 11 das
+83 zonas da fase, todas dentro da death row. A opcao poe o manipulador de abrir do proprio motor no slot onde fica o
+de fechar, entao todo pedido de fechar um portal passa a abri-lo, pelo codigo do proprio motor, com as flags das
+duas zonas em dia. Nao testada ainda, entao vem desligada.
+
+0.1.6: [Video] iWidenCulling corrigido. A opcao escalava a segunda lente dentro de RescaleCameras, que so roda
+quando a constante da lente muda - na partida e nas pontas de uma cinematica. O motor recalcula essa lente a partir
+do angulo a cada mudanca, entao o valor era sobrescrito em um ou dois quadros e a opcao parecia nao fazer nada. Ela
+nunca chegou a ser testada de verdade. Agora a lente e escalada logo depois de o motor calcula-la, em toda mudanca
+de angulo. Se a segunda lente e mesmo o que o culling le continua sendo hipotese: e isso que o teste decide.
+Tambem corrigida a mensagem no .ini, que afirmava que a opcao tinha sido testada e nao ajudava.
+
+0.1.5: [Video] iOriginalCutsceneFraming passa a perguntar ao motor se uma sequencia tomou a camera, em vez de
+deduzir isso de o jogo ter desenhado as barras de cinematica. A deducao pelas barras errava duas vezes: o motor
+levanta as barras em qualquer momento de camera roteirizada, nao so em cinematica, entao a constante da lente
+voltava ao valor 4:3 do jogo por um instante e a visao era puxada; e a resposta vinha do frame anterior, entao cada
+troca de estado deixava um frame desenhado com o outro enquadramento, o que aparecia como a imagem pipocando nas
+bordas. O gerenciador de sequencias tem a resposta certa: uma run com flag 0x200 segura a camera da vista, e o
+proprio motor usa essa mesma resposta para decidir se descarta o input do jogador. O log passa a registrar cada
+troca de estado e, na partida, por qual caminho a pergunta foi feita.
+
+0.1.4: corrigido o processo do jogo que ficava vivo na lista de tarefas depois de fechar, a partir da 0.1.1 com
+[Sdl] iEnable=1. O desligamento do SDL rodava dentro do DllMain no fim do processo: SDL_Quit espera as threads de
+joystick e audio, e essas threads precisam do loader lock que o proprio DllMain esta segurando; FreeLibrary e
+proibido ali pelo mesmo motivo. O processo travava ali e as ultimas linhas do log nunca eram escritas. O Windows
+recupera as threads e descarrega as bibliotecas sozinho no fim do processo, entao esse desligamento agora so roda
+num FreeLibrary de verdade, que nenhum dos dois jogos faz.
+
+0.1.3: corrigido um erro que deixava [Audio] iVoices, iThreeDimensionalVoices e iEngineReverb sem efeito. Os tres
+estavam, por uma chave fora do lugar numa edicao anterior, dentro do laco que le [Debug] sWatchSound: com sWatchSound
+vazio o corpo do laco nunca roda, entao as tres opcoes nao eram aplicadas por mais que estivessem no .ini, e o
+motor seguia com as 20/8 vozes dele mesmo, recusando cerca de 9 em cada 10 sons. O log agora escreve quantas vozes
+o jogo tem de fato na memoria, antes e depois da mudanca, para que uma opcao que falha em silencio apareca numa
+linha em vez de so num indice de recusas.
+
+0.1.2: corrigida uma regressao da 0.1.1. O modo 3D pertence ao buffer, nao ao som, e o motor reusa os buffers -
+e isso que as contagens de vozes contam. A 0.1.1 desligava o 3D e deixava desligado, entao o proximo som que
+pegasse aquele mesmo buffer perdia a posicao dele. Agora o modo e decidido pelo estado do buffer a cada play e
+nunca fica para tras: desligado para um som sem posicao, e ligado de novo para um som que tem uma.
+
+0.1.1: [Audio] iFixUnplacedSounds: sons de cutscene que nunca eram ouvidos. O motor da uma distancia minima de
+1000000000 a todo som que posiciona, o que desliga a atenuacao do proprio DirectSound e deixa o volume que ele
+calculou em paz. Os sons que uma sequencia de cutscene toca sao criados com controle 3D mas nunca recebem posicao
+nem distancia, entao ficam com o padrao do DirectSound: a origem, e distancia minima de 1 unidade. As fases poem o
+jogador a cerca de um milhao de unidades da origem, o que atenua esses sons em algo como 123 dB - eles tocam, o
+DirectSound responde sucesso, e ninguem ouve. Medido: de 61 sons tocados em 3D numa sessao, exatamente um estava
+nesse estado, e era o que o jogador relatou faltando. Um som sem posicao nao e para estar em lugar nenhum, entao o
+RiotFix desliga o 3D dele em vez de inventar uma distancia.
+
+0.1.0: [Video] fDocumentsScale: the picture of notes, photos and maps on the archive screen. The game draws it
+tile by tile at the size of its texture in pixels, the same at every resolution, so it shrinks against the screen
+as the resolution grows: the same photo measures 508 pixels tall at 1024x768 and at 1920x1080, 66% of the screen
+height in the first and 47% in the second, and notes cannot be zoomed at all. It now takes 0.84 of the height, as
+the console versions show, and keeps its shape: with iHud=1 the 4:3 box divided only its width and left it 0.75 as
+wide. [Audio] fAudibleDistance: past a limit of its own of about 102400 units the engine refuses a sound outright
+unless it is marked always audible; measured in one place with the same sounds asked for the same number of times,
+5 refusals of 14 with the game's limit and 0 of 15 at 1000000. [Video] iRefreshRate: the rate asked for in full
+screen, in Hz; windowed modes are not touched. [General] iShowVersion: the version after the game's name in the
+title bar. [Debug] iLogAllSounds: the audio log with no line limits, and every request the engine makes to its own
+sound system - a sound the engine refuses never reaches the card and left no trace in any log. Scripts/NameSounds.py
+reads the game's .sdu packages and writes the package and record of each sound next to the sizes in RiotFix.log.
+Fixed: the archive picture was not applied in Ties That Bind (a wrong vtable address).
+
+0.0.9: [Audio] iVoices and iThreeDimensionalVoices: the engine gives itself 20 voices and 8 placed in 3D (PIH
+0x444224 and 0x444232; TTB already uses 32 and 32, both from one instruction at 0x44A4B1) and steals the voice of a
+lower-priority sound when they run out, stopping it at once. Measured: 17 of 195 shots silenced, 2 of 1498 after
+raising them. [Audio] iSoftwareBuffers (on by default): the engine asks for every 3D sound in hardware (DSBCAPS_LOCHARDWARE)
+and Windows has had no hardware mixing since Vista, so those sounds were never created (4406 failures in one logged
+session, 0 with this on). [Audio] sReverb: fifteen environments on the 3D sounds, with iReverbLevel, sReverbSounds,
+iReverbShortSounds and sReverbCycleKey. The engine's own reverb path is complete (buffer with DSBCAPS_CTRLFX,
+CoInitialize, SetFX with GUID_DSFX_STANDARD_I3DL2REVERB from PIH 0x5970FC) but Windows 11 no longer registers that
+one effect class, while the others in the same dsdmo.dll still are; RiotFix falls back to the Waves reverb.
+[Video] iBorderless, iConfineCursor, iHideCursor, iIdleWhenInactive, Title. [Video] iMaxFrameRate (60 by default).
+[Debug] iLogAudio. [Video] iOriginalCutsceneFraming (on by default): cutscenes keep the field of view they were framed with.
+[Widescreen] FieldOfView is now fThirdPersonFieldOfView, and in the TTB it is applied when the first-person
+view is left too (+0x16F0F). [Interface] fInterfaceScale: one size for the HUD, its text and the mouse cursor (1 = the game's, up to 3),
+replacing [Widescreen] HudScale and [Cursor] Scale; it works with [Video] iWidescreen=0 too. The text outline moved to
+[Accessibility] and the cursor's response to [Mouse] (iCursorDirect, iCursorPreciseTime); [Text] and [Cursor] are gone.
+In the source these live in RiotAccessibility.
+
+0.0.8: [Widescreen] Hor+ field of view, fThirdPersonFieldOfView / fFirstPersonFieldOfView in horizontal degrees, HUD kept in 4:3 and anchored to its side, menus in a
+centred 4:3 box, cutscene bars on/off (FusionFix method by ThirteenAG, MIT, reimplemented in C).
+[Interface] iFontOutline: an even outline instead of the text shadow (sOutlineSkipFonts: font ids left without one).
+[Video] iFixInventoryIcons (PIH): the 3D weapon icons are placed with the camera's real angles.
+[Mouse] iCursorDirect: the cursor follows the newest mouse reading instead of the largest of the last 10.
+[Mouse] iCursorPreciseTime: the cursor moves by the frame time measured with QueryPerformanceCounter (the game's time from
+GetTickCount counted about one frame in 16 as 31-32 ms, so the cursor jumped twice as far).
+[Mouse] iPreciseTime: mouse movement timed with a precise clock instead of 15.6 ms steps.
+[Debug] iLogCameras (camera and renderer field of view, one line per change) and LogHud (2D callers).
+Hud: while paused, the HUD stays at the sides behind the pause menu (only the menu goes in the 4:3 box).
+Hud (TTB): the interface scene (health bar, ammunition, weapon panel) is anchored per element too.
+Hud: each string uses one anchor (text crossing a third of the screen used to be split).
+0.0.7: [Video] iAllResolutions, iDpiAware, iFixFrontBufferCopy; [General] iFixLoadingDeadlock; [General] iSkipIntro
+(FusionFix fixes by ThirteenAG, MIT, reimplemented in C from the original executables).
+0.0.6: [Display] conventional main message loop (every pending window message each frame) and a configuration
+dialog that waits for input; process memory logged at each level load (iLogUsage=1) and on exit.
+0.0.5: each level sets its own budgets (Level Properties); the configured budget is kept when a level asks for
+less. A second game process running from the same folder logs to RiotFix.<process id>.log.
+0.0.4: [Memory] every run-time budget change made by the game is logged with its caller, and a budget lower than
+the configured one is kept at the configured value; budget changes are logged.
+0.0.3: [System] (on by default): skips the per-frame empty debug message and the forced registry flushes, creates
+Direct3D without loading DirectPlay, reports at most 2 GB of free disk space. On exit the log counts each fix's use.
+0.0.2: [Memory] raises the budget of each resource cache (models, textures, animations, sounds...); 0 = original,
+lower values are refused; iLogUsage=1 logs each cache's peak usage.
+0.0.1 (numbering restarted; follows 1.3.4): no behaviour change (same patches, same byte checks, same log messages). Code split into modules
+(RiotFix.c, RiotCore, RiotRendering, RiotDiagnostics), each with its own PIH/TTB address table; English-only code
+and comments. Addresses checked against the original GOG executables.
+1.3.4: the first game's texture cache (about 10 MB) counted each 1024 shadow as 4 MB, so two shadows filled it
+and the loader kept recycling textures until it crashed. Shadows now count as they would at 256. Code renamed to
+English UpperCamelCase; log messages in English; riot_patch.py is now RiotPatch.py.
+1.3.3: fixes the 1.3.2 crash at the first shadow (render-to-texture hook popped one argument too few).
+1.3.2: depth buffer of the shadow size when the shadow is larger than the screen buffer (as TTB does).

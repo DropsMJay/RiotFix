@@ -1,0 +1,82 @@
+; The flashlight, per pixel. The same cone the game computes at each vertex (read from the vertex shaders' bytecode, 0.6.40d to 0.6.40e):
+;   I = (1 - falloff * axial^2) * axial^2 * intensity / radial^2   (at most the cap, in Ties That Bind; zero behind the near plane)
+; times how much the surface faces the light, with the vertex colour and the two fixed-function stages (texture * diffuse, then x gain).
+; t0 = texture coordinates, t1 = object-space position, t2 = object-space normal, v0 = the vertex colour without the spot.
+; c0 = light position (xyz) and intensity (w), c1 = direction (xyz) and falloff (w), c2 = colour (xyz) and near plane (w),
+; c3 = (c30.x, c30.y, 0, 0.5), c4 = (cap, gain, 0, 1), c5 = ceiling of the vertex colour (c82 * 0.5),
+; c6 = (smallest radial^2, 0, 0, 0), c7 = (alpha from texture, alpha from vertex colour, 0, 0), each 0 or 1.
+; The shadow (0.6.45a): s15 = the depth map the previous frame finished (R32F: distance along the flashlight / reach), seen from the flashlight with a 40 degree half angle.
+; c10 = (0.5, -0.5, smallest distance, 0), c11 = (1 / reach, bias / reach, slope per texel, smallest cosine); c8, c9, c12: see below.
+; 0.6.45e: c8 = x row, c9 = y row and c12 = depth row of the matrix that takes this draw's object space to the flashlight's view AS THE MAP WAS MADE (last frame's flashlight, compensated for
+; where the draw is; each row is four numbers: x, y, z, 1 -> dp4); the unit of the first two rows is the map's: x = -scale * right . (P - light), y = scale * up . (P - light).
+; The pixel is lit when its distance along the flashlight is not more than the map's plus the bias; with c11.x = 0 (no map yet) everything is lit.
+; The bias grows with how obliquely the surface is seen (0.6.45b): bias / reach + slope * depth * (1 / c - c), c = |normal . axis| not under c11.w; (1 / c - c) = sin^2 / c, close to tan for grazing surfaces.
+ps_2_0
+dcl t0.xy
+dcl t1
+dcl t2
+dcl v0
+dcl_2d s0
+dcl_2d s15
+texld r0, t0, s0
+mov r8, c4
+mov r9, c6
+mov r10, c0
+mov r11, c1
+add r1, t1, -r10
+dp3 r2.x, r11, r1
+mul r2.y, r2.x, r2.x
+mul r3, r11, r2.x
+add r3, r1, -r3
+dp3 r3.w, r3, r3
+max r3.w, r3.w, r9.x
+rcp r3.w, r3.w
+mul r4.x, r11.w, r2.y
+add r4.x, r8.w, -r4.x
+max r4.x, r4.x, r9.y
+mul r4.x, r4.x, r2.y
+mul r4.x, r4.x, r10.w
+mul r4.x, r4.x, r3.w
+min r4.x, r4.x, r8.x
+mov r6.xyz, t1
+mov r6.w, r8.w
+dp4 r1.x, r6, c12
+mul r7.x, r1.x, c11.x
+dp4 r3.x, r6, c8
+dp4 r3.y, r6, c9
+max r3.w, r1.x, c10.z
+rcp r3.w, r3.w
+mul r3.xy, r3, r3.w
+mad r3.x, r3.x, c10.x, c10.x
+mad r3.y, r3.y, c10.y, c10.x
+texld r1, r3, s15
+nrm r6, t2
+dp3 r5.x, r6, -r11
+max r6.w, r5.x, -r5.x
+max r6.w, r6.w, c11.w
+rcp r7.w, r6.w
+add r7.w, r7.w, -r6.w
+mul r7.w, r7.w, r7.x
+mad r7.w, r7.w, c11.z, c11.y
+add r7.y, r7.x, -r1.x
+add r7.y, r7.y, -r7.w
+cmp r7.z, -r7.y, r8.w, r9.y
+mul r4.x, r4.x, r7.z
+mad r5.x, r5.x, c3.x, c3.y
+max r5.x, r5.x, r9.y
+add r5.y, r2.x, -c2.w
+cmp r5.y, r5.y, r8.w, r9.y
+mul r4.x, r4.x, r5.x
+mul r4.x, r4.x, r5.y
+mul r5, c2, r4.x
+mul r5, r5, c3.w
+add r5, r5, v0
+min r5, r5, c5
+mul r0.xyz, r0, r5
+mul r0.xyz, r0, r8.y
+add r7.w, r0.w, -r8.w
+mad r7.w, r7.w, c7.x, r8.w
+add r7.z, v0.w, -r8.w
+mad r7.z, r7.z, c7.y, r8.w
+mul r0.w, r7.w, r7.z
+mov oC0, r0

@@ -1,0 +1,8 @@
+ps_2_0
+; Diagnostic only (0.6.51t): sub on two temporaries, no constant.
+dcl t0
+dcl_2d s0
+texld r1, t0, s0
+sub r2, r1.w, r1.x
+mul r0, t0.w, c0.x
+mov oC0, r0

@@ -1,0 +1,9 @@
+ps_2_0
+; DepthPixelCut.psh with texkill told to compare xyz only (the form some validators want).
+dcl t0
+dcl_2d s0
+texld r1, t0, s0
+add r2, r1.w, c1.x
+texkill r2.xyz
+mul r0, t0.w, c0.x
+mov oC0, r0
