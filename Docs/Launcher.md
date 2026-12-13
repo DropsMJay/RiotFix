@@ -2,14 +2,14 @@
 
 A small window that edits `RiotFix.ini`, tells you how much memory the game's executable may use, and starts the game.
 Source: the `Launcher` folder. `Build.sh` / `Build.bat` build it as `Build/RiotFixLauncher.exe`, a 32-bit program like the game.
-**Status: 0.6.52c, written and checked on a stand-in for the Windows file calls; the window itself has not been run yet.**
+**Status: experimental (0.6.52c).** The window has been run and shown on Windows by the author; the file and header logic was also checked outside Windows. Not yet tried in play for long: the 4 GB flag of Ties That Bind, Resolution and Windowed, Vertical Sync and Audio Device.
 
 ## Use
 
 Copy `RiotFixLauncher.exe` into the game's folder, beside `Suffering.exe` or `SufferingTTB.exe` (and `RiotFix.ini`). Run it.
 
 - **Top lines:** the game it found, and whether RiotFix (`dinput8.dll` or `RiotFix.asi`) is beside it. `SDL3.dll` is mentioned only when it is missing, because only the controller needs it. If both executables are in the folder, Ties That Bind is taken.
-- **Tabs:** one for each `[Section]` of `RiotFix.ini`. The list shows each setting and its value; a `*` marks one you changed, a `!` one whose value cannot be used.
+- **Categories:** a tree on the left (Graphics with Shadows, Lighting, Ambient Occlusion, Bloom, Volumetric Lightning, Fog, Particles and more; General; Video; Interface; Audio; Controller; Modding; Debug). A folder lists everything under it. Where a setting goes is the table `Categories` in `Launcher/LauncherOptions.c`; the setting stays in its own `[Section]` of `RiotFix.ini`. The list shows each setting and its value; a `*` marks one you changed, a `!` one whose value cannot be used.
 - **Under the list:** the editor of the selected setting (a check box for a switch, a drop-down list for a choice, a box for anything else) and, below it, the comment written above that setting in the file. **Undo** puts the setting back to what the file has.
 - **Save:** writes the file. Only the lines of the settings you changed are rewritten; every comment, blank line and setting you did not touch stays byte for byte as it was, with the file's own line endings. The old file is kept as `RiotFix.ini.bak` (one step back: each save replaces it).
 - **Save and play:** saves, then starts the game and closes the launcher. **Close** with unsaved changes asks first.

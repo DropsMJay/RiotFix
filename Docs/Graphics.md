@@ -217,7 +217,7 @@ alpha is clamp((N.L + 0.3) / 0.7) times three plane tests (c57 to c59); c55 is t
 the byte at 0x5C6D00 (settings block +0xC0): 0 none, 1 player only, 2 characters, 3 all.
 
 The stencil states the game sets are not shadow volumes: the engine defaults (0x49B810) keep stencil on, ALWAYS, ref 1,
-REPLACE on pass, and 0x49C030 turns the stencil into an alpha mask for the HDR glow (0x48D0A0, a 7-tap blur at 256 to 32).
+REPLACE on pass, and 0x49C030 turns the stencil into an alpha mask for the HDR bloom (0x48D0A0, a 7-tap blur at 256 to 32).
 No INCR, DECR, INVERT or Z-fail operation can be set through the game's own setters.
 
 Consequence (deduction): a soft shadow is a blur of the shadow texture; PCSS proper needs a depth the game does not keep.
@@ -328,6 +328,59 @@ Read, not measured (the first line is also measured: the matrix is the same in e
 - Seen as one-frame glitches of the flashlight shadow (the map read at the wrong place, then right again), at a rate of a few per minute. With the precision raised to 53 bits around the shadow's matrix work (`_controlfp(_PC_53, _MCW_PC)`, put back afterwards) they are gone: 300 `[glitch?]` lines in 3400 frames became 9, all in draws of other object spaces just after a level load, and the automatic search of a 41 s video found no isolated glitch frame.
 - Any other plugin code that does matrix or large-coordinate arithmetic in `double` in the game's thread has the same problem.
 
+## The bloom the game already has (read in Ghidra and tried in play with Cheat Engine, The Suffering, 0.6.53a)
+
+The lamps' halo is a bloom of the lit objects only, picked by a mask, not of the whole picture. How it works, as read:
+
+- `FUN_0049D5D0` (once a frame, reached through the table at `0x593C34`) sets stage 1 off, builds the alpha mask of the lit objects (`FUN_0049C030`, from the stencil), and if the debug table's entry `0x39` is not 0 calls `FUN_0048D0A0` at `0x49D625` with `ecx = 0x5BA0A4`, the bloom object. Then it sets the back buffer as the target, the scene texture (`FUN_0049B640`) and draws it with one large triangle (`FUN_0049BED0`).
+- `FUN_0048D0A0` fetches the surfaces of three render targets (`FUN_0048CCE0` makes them: 256 x 256, 32 bits, flags `0x400001`; the bloom object's dwords 4 to 6, each with the Direct3D texture at `+0x64`), and makes four passes of seven taps (a hexagon of offsets `(0,2) (0,-2) (1.75,1) (-1.75,-1) (-1.75,1) (1.75,-1) (0,0)` in texels, grey weights `0x40` three times and `0x48` four times, which add to 480/255), each pass cleared first and drawn with `DrawPrimitiveUP` (FVF `0x1C4`, the vertex builders `FUN_0048CF30` and `FUN_0048CDF0`). The last pass is drawn over the scene.
+- The size 256 is the float at `0x6DD0AC`: written once at `0x586040` and read only inside `FUN_0048D0A0` (four reads). The targets' size is the constants `0x100` in `FUN_0048CCE0`. What the sizes `0x40` and `0x20` in the function are for (the later passes, deduced from the index of the pass) was not settled, so a larger bloom texture is not a matter of two constants.
+- The bloom object (static, dwords): `[0]` a colour, `0xFFFFFFFF` in the file and in play; `[1]` 2; `[2]` 0; `[3]` 0. When `[3]` and `[2]` are both 0 the function reads the entry `0x39` (only at `0x48D253` and `0x49D610`); if either is not 0 it takes the branch of the entry being 2.
+
+Measured in play (values written with Cheat Engine while the game ran, Paused screen and a lit corridor):
+
+| What was written | What was seen |
+|---|---|
+| entry `0x39` = 0 | no bloom; the lamps have hard edges |
+| entry `0x39` = 1 | the game's bloom, round the lit objects only |
+| entry `0x39` = 2 | the bloom acts on the whole scene; the picture blows out |
+| entry `0x39` = 3 | the same as 1: the entry is a mode, not a scale |
+| `0x5BA0A4` = `0xFF808080` (entry 1) | a much smaller halo: field `[0]` is the bloom's intensity |
+| `0x5BA0A4` unfrozen after writing | the game did not put it back |
+
+Tried through RiotFix (0.6.53a and b, same lit corridor, the game's own bloom as the default):
+
+| Setting | What was seen |
+|---|---|
+| `iBloom` 1, `fBloomIntensity` 0.25 | the lamp halo almost gone; the lens of the wall lamp bright, its grid visible |
+| `iBloom` 1, 0.5 | a small soft halo round the bulb and the wall lamp |
+| `iBloom` 1, 0.75 | a clearer halo, close to the game's own |
+| `iBloom` 2, 0.75 | the picture and the menus washed out, a haze over everything |
+| `iBloom` 2, 0.25 and 0.1 | a soft warm veil, a little brighter overall; no halo of its own on the lamps, the menu stays dark |
+
+The doubled text in the main menu is the menu's own effect (it is there with the bloom off). So mode 2 is a veil, not a bloom: deduced, from the pictures and from `FUN_0048D0A0` having no brightness cut as read, that it adds the blur of dark and bright alike. A bloom that takes only the bright parts has to be a pass of our own.
+
+Reads of the three fields seen by the debugger in a scene: `[0]` by `0x48D52F` (once per pass, 4 a frame) and `0x48D5B7` (once a frame, the last draw), `[2]` by `0x48D24A`, `[3]` by `0x48D232`; nothing wrote to them. The table at `0x58CA70` holds thunks (`0x408370`, `0x408380`, `0x408390`) that call methods of the bloom object with `ecx = 0x5BA0A4`; `FUN_0048CDE0` writes `[3]`. Nothing in the scenes watched called them. Not known whether a level script does (`[Debug] iLogBloom` shows it in a log).
+
+Not facts: that the blend is additive, so that the colour is a plain gain (what is seen is the halo getting smaller); what the entry's branch does in the state it sets (`5` with bit 0 cleared against `0` with bit 0 set in the state structure `FUN_004952A0` takes; `5` is also `D3DBLEND_SRCALPHA`, which would fit the alpha mask of the entry at 1 - a deduction); that the veil of mode 2 could be made a bloom without a brightness cut (it was tried in play and it is not one).
+
+What RiotFix does with it (0.6.53a; the module is `Source/RiotBloom.c` since 0.6.53b): redirects the one call at `0x49D625` to a function of its own that calls `FUN_0048D0A0`; `iBloom` 0 does not call it, 2 makes `[2]` 1 for the call, and `fBloomIntensity` multiplies the red, green and blue of `[0]` for the call; the game's values are put back afterwards.
+
+### What picks what glows (read in Ghidra, measured with Cheat Engine, 0.6.53c)
+
+- The mask is the stencil. `FUN_0048FAB0` sets bits 19 and 20 of the draw's descriptor, which `FUN_0049A740` turns into the STENCILPASS operation: a material whose flag word has bit `0x4` set REPLACEs the stencil with 1 (it glows); an opaque one without it (blend 0, `param_5 == 0`, `param_2 == 0`) ZEROes it where it passes the depth test (it hides what glows behind it); the others KEEP. `FUN_0049C030` then writes alpha 0 everywhere and 255 where the stencil is 1 (STENCILREF 1), in the alpha channel of the scene target.
+- In the lit corridor (4000 draws, 9 groups) three materials glow: flags `0x5`, blend 0, field 5 equal to 1; one has the tint `0xFF7F6B3F` (`#ffd67e` halved), probably the lamp glass. Flag `0x4` is separate from field 5 = 1 ("unlit tinted"). Not known: which SurrealEd field sets `0x4`; what `param_2` and `param_5` of `FUN_0048FAB0` are.
+
+### The engine's recipe and the blend table
+
+- Three 256 x 256 X8R8G8B8 targets; four passes; seven taps each, each a quad of the source drawn 1:1 shifted by the tap offset with the weight as diffuse, blend mode 2 (SRCALPHA x ONE); the quad's UV is `(extent + 0.5) / 256` (`FUN_0048CF30`: x, y, z = 1e-5, rhw = 1, diffuse, specular `0xFF000000`, u, v). The sizes of the passes (256, 128, 64, 32) are a deduction; the order of the passes is not certain (Ghidra's stack aliasing in `FUN_0048D0A0`).
+- `mat_ApplyBlendMode`: 0, 3, default ONE x ZERO; 1 and 8 SRCALPHA x INVSRCALPHA; 2 SRCALPHA x ONE; 4 SRCALPHA x ONE with REVSUBTRACT; 5 ZERO x SRCALPHA; 6 DESTCOLOR x SRCCOLOR; 7 ONE x SRCALPHA.
+- Measured at 1920 x 1080 (`iLogBloom=1`, 0.6.53d): the scene target is 1920 x 1080 format 21 (A8R8G8B8, so the mask fits); the back buffer is format 22 (X8R8G8B8); the bloom targets are 256 x 256 format 22, default pool, one level, so alpha reads 1 in the passes after the first (only the first pass is weighed by the mask). The bloom object stayed `colour 0xFFFFFFFF, [1] 2, [2] 0, [3] 0` for the whole session. On 16:9 the square target makes the halo about 15 px wide and 8 px tall, with no brightness cut.
+
+### The bloom of our own (`iBloom=3`, 0.6.53e; tried in the lit corridor, a good halo on the bulb and the wall lamp)
+
+Fixed pipeline, no shader, drawn at the same call (0x49D625) in place of the game's: StretchRect of the scene to half and quarter size (A8R8G8B8, the mask rides in alpha); bright pass `(colour - threshold) / (1 - threshold)` (SUBTRACT with the texture factor, then MODULATE4X), times the mask (SRCALPHA x ZERO) when `iBloomMask=1` and the scene has alpha; `iBloomLevels` levels, each half the one before, each blurred by a 9-tap Gaussian as 5 bilinear reads (offsets 0, 1.3846, 3.2308 texels, weights 0.2270, 0.3162, 0.0703) horizontally then vertically; then every level is added to the scene (ONE x ONE, red, green and blue only, so the mask in alpha stays) with `fBloomIntensity / 4` in MODULATE4X. The device's state is captured by a state block (D3DSBT_ALL) and put back, with the render target; `RiotFlashlightShadowHold` makes the pixel-light watchers leave the states alone meanwhile. Three failed frames in a row bring the game's bloom back. The threshold (0.25), the three levels and the equal level weights are untested starting values.
+
 ## The shared groundwork
 
 Most of what follows wants the same thing first: a **post-process pass**. Hook the device's `EndScene`, copy
@@ -355,6 +408,8 @@ a wrong picture rather than a crash.
   between the emulator and the PC.*
 - **Bloom.** Bright things bleeding light. Same groundwork, a blur chain and a blend. Easy to overdo; the
   restraint is the hard part, not the code.
+  *The game already has a bloom of its lit objects only (the section above), and since 0.6.53a it can be changed: `iBloom` and
+  `fBloomIntensity` (`iGlow` and `fGlowIntensity` in 0.6.53a itself). Mode 2 with a small intensity was tried in 0.6.53c and is a veil, not a bloom, so a bloom of our own (bright-pass, blur, add) is the next step; `iLogBloom` now records the render target and the bloom's targets to plan it.*
 - **Mipmapping.** Removes the shimmer on distant texture detail, and is what makes anisotropic filtering worth
   having. *Unknown, and cheap to settle: whether the textures in the `.tdu` packages already carry mip levels.
   If they do, this is Easy. If they do not, they have to be generated as each texture is created, and the

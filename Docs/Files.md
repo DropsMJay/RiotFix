@@ -15,15 +15,7 @@ how the game reaches them. `[Debug] iLogFiles=1` writes to `RiotFix.log` (`Sourc
 - Swapping whole files may be enough, because the user's tools already edit whole files.
 
 ## Not known (what the log is for)
-- Whether the game opens packages with `CreateFile` (or a CRT that ends there), reads them whole or in pieces, or maps
-  them; whether other files hold offsets into them (then a file of another size would break); whether sizes or
-  checksums are checked.
-- Limits of the log: only the exe's and the level library's imports are watched. Calls from other DLLs and routes
-  that do not go through these KERNEL32 functions are invisible; if the package files do not appear, suspect that.
-
-## How to read it
-Play one level, close the game, and look for lines starting `[files]`. The ones to send back: the package files
-(any `.odu`, `.fdu`, `.tdu`, `.xdu`, `.sdu`, `.lvl`, `.rfl` that appear), with their reads.
+- Whe
 
 ## Seen in play (0.6.28s, `iLogFiles=1`, The Suffering, one level)
 - Every package is a set of files named `<Package>.<ext>` with the same stem, next to each other: `.db` (about 100 to

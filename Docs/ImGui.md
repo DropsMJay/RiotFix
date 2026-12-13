@@ -1,4 +1,6 @@
-# Dear ImGui over the game - DRAFT (0.6.28p; the window drew in play in 0.6.28n, the rest is not tried)
+# Dear ImGui over the game (back in the build in 0.6.61b; the window drew in play in 0.6.28n, the pages Live settings and Measurements are not tried)
+
+Built and linked with Dear ImGui **v1.93.1** (the tag; any release from 1.92 on has `style.FontScaleMain`). Put it in `Vendor/imgui` (see `Vendor/README.md`).
 
 Goal: a RiotFix window (settings, later a mod loader list) drawn over the game, opened with a key. This file separates
 what is read in code, what is deduced, and what is still to decide or measure.
@@ -8,11 +10,12 @@ what is read in code, what is deduced, and what is still to decide or measure.
 | File | Responsibility |
 |---|---|
 | `Source/RiotDevice.c/.h` | Watches the game's D3D9 device: created, before/after Reset, before Present. Any module can register callbacks. |
-| `Source/RiotGui.c/.h` | The window's logic in C: `[Gui]` settings, hotkey, window procedure, wiring to the device callbacks. |
+| `Source/RiotGui.c/.h` | The window's logic in C: `[Debug]` settings (`iGuiWindow`, `iGuiKey`, `iGuiReloadKey`, `iGuiShowFps`), hotkey, window procedure, wiring to the device callbacks. |
 | `Source/RiotGuiBridge.h` | The whole C-facing API of the C++ side. |
 | `Source/RiotGuiBridge.cpp` | The only file that includes Dear ImGui. Needs `Vendor/imgui`. The pages are drawn here. |
+| `Source/RiotLive.c/.h` | The numbers an effect shows to the window (a pointer, a range, the key in RiotFix.ini), and the reload of the file. |
 | `Source/RiotSettings.c/.h` | The saved display settings (registry) and the sizes the adapter lists. See `Docs/SavedSettings.md`. |
-| `Source/RiotGuiStub.c` | Same API, does nothing. The default build links this one, so the project builds without ImGui. |
+| `Source/RiotGuiStub.c` | Same API, does nothing. The build links this one when `Vendor/imgui` is not there, so the project builds without ImGui. |
 
 `[Gui] Enable=0` by default. With the stub, `Enable=1` only writes a line to the log.
 

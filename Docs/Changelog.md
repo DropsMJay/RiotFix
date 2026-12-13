@@ -4,10 +4,628 @@ Everything RiotFix does in both games (The Suffering and Ties That Bind), by sub
 The technical detail (addresses, measurements, option names) lives in LEIAME, README and the rest of Docs/.
 No game file is changed: everything happens in memory while the game runs.
 
+## 0.6.66 - release (the accepted test build 0.6.66o plus the test builds 0.6.66a to 0.6.66n)
+- Ties That Bind, the combat music of an enemy wave is heard from its start (it was silent until the event ended): while a sound is in its category RiotFix opens the category, and closes it again afterwards. Always on, no ini key (0.6.66n and 0.6.66o).
+- Ties That Bind, the effects run: the bloom, the depth fog, the ambient occlusion, the beam and the glow had no place to run and now have (0.6.66b); their lengths work in Ties That Bind's units (0.6.66c, 0.6.66f).
+- Ties That Bind, the water reflection no longer lands on the ribbons of the cobblestone street: a flat blended draw is water only with a square texture (`[Water] iReflectionSquareTexture`, 0.6.66h).
+- Anisotropic filtering makes the mip levels of the textures that have only one on the CPU (`iAnisotropicGenerateMips`, 0.6.66a). The Ties That Bind presets and `RiotFix.TTB.ini` leave it off: the game has its own, and with it on the blood pools did not render.
+- The bloom's threshold and intensity are live in the window (`iBloom=3`, 0.6.66j); a low threshold (0.05) brings back the halos of distant lamps under the fog.
+- Presets for Ties That Bind: `TTB Default`, `TTB FullHD`, `TTB 4K`, and `[Preset] Game=` so each game lists only its own (0.6.66i).
+- `RiotFix.TTB.ini` holds the keys it lacked, so the launcher lists them (0.6.66c).
+- Audio log (with `[Debug] sWatchSound`): the play, the volume, the per-frame settling of a sound in its category and the seven categories' own settings (0.6.66j to 0.6.66m). Nothing changes in the game when it is off.
+- Not settled: the cause of the blood pools with CPU mips (needed for The Suffering); the pale translucent sheets on the floor of the prison yard (a decoration, model 61_0095, material 61_0340 with UV generation "reflection", texture 61_00c3, DXT5 256x256); `fBloomIntensity` has no effect in Ties That Bind's bloom mode 1; what opens the combat music's category on the PS2 and Xbox.
+
+## 0.6.66o (on top of 0.6.66n) - accepted as 0.6.66
+- Ties That Bind: the combat music of an enemy wave (sound category 2) was silent until the event ended. The log shows why: the category's attenuation sits at 1.0 (silence) once the level music (category 1) has faded out, the music's volume is worked out against that when it comes in, and only a scripted sequence ever raises the category (0.5 over half a second at its start, back to 1.0 at its end). The wave's own request never raises it. Now, while a sound is in that category and the category is silent, RiotFix lowers its attenuation to 0 over half a second (a sequence's 0.5 was heard too quiet), and gives the 1.0 back when the category is empty again. Always on: there is no ini key (the 0.6.66n test key `iFixCombatMusic` is gone). Confirmed working in several places.
+
+## 0.6.66m (on top of 0.6.66l) - test build
+- Audio log (Ties That Bind, with [Debug] `sWatchSound` set): the seven sound categories' own settings and the global fade are written down whenever they change, whatever sound there is (`[watch] category N: volume, attenuation -> target at rate, fade times, paused, one at a time or several, sounds in the list`). The music of the wave event is silent because its category's attenuation is 1.0 when the sound comes in; this says when the category is given that value and when it is changed.
+
+## 0.6.66l (on top of 0.6.66k) - test build
+- Audio log (Ties That Bind, with [Debug] `sWatchSound` set): a hook on the call that, once per frame and for every sound, settles the sound in its category (FUN_004470A0, called from the per-frame update at 0x447BEC). For the watched sounds it lets the engine do its work and then writes down what decides whether the sound is heard: the flags, the fade (state, attenuation, volume factor, rate), the category (pause, exclusive or not, volume, attenuation, the sound it is replacing, and every entry of its list with priority and state), the global fade and the frame time. A line is written whenever something that is not a fade changes and every 250 ms in between. It is for the music of the wave event that is heard only when the event ends. Nothing about the game's behaviour changes.
+
+## 0.6.66k (on top of 0.6.66j) - test build
+- Audio log (Ties That Bind, with [Debug] `sWatchSound` set): a hook on the engine's own volume method of its sound objects (the method that takes a linear volume, multiplies it by a global, drops a change smaller than a limit of the sound's category and then calls DirectSound's SetVolume). For the watched sounds the log says the volume the method is asked for, including the calls it then drops, the last volume it applied and the exact address that called it (`[watch] the engine's volume method ...`), one line each time the asked volume changes. It finds who keeps a music at silence while an event runs. Nothing changes in the game.
+
+## 0.6.66j (on top of 0.6.66i) - test build
+- The bloom's threshold and intensity are live in the window (page Live settings, group "Bloom"; threshold only with `iBloom=3`): with the depth fog on, a low threshold (0.05) brings back the halos of distant lamps, and it can now be tuned without restarting.
+- Audio log: the sound that is told to play, and the volume set on a watched sound ([Debug] `sWatchSound`), now say where the engine's call returns to (`called from SufferingTTB.exe+0x...`, exact). The old chain of callers on the play line was a scan of the stack and could hold old addresses (it pointed into the engine's allocator once); it stays, marked as such. To find who starts a music at silence and who raises it later.
+
+## 0.6.66i (on top of 0.6.66h) - test build
+- Presets for Ties That Bind: `Presets/TTB Default.ini`, `TTB FullHD.ini` and `TTB 4K.ini`, made from the user's own Ties That Bind `RiotFix.ini` (his bias 3000 / slope 500, glow radius, water and bloom values). Full HD and 4K turn on everything RiotFix adds (per-pixel light, flashlight shadow, volumetric light and fog, ambient occlusion, bloom 3, soft particles, water reflection 4, anisotropic 16 with mips) and differ only in the shadow sizes: 1024 against 2048 (`iDynamicShadowsResolution`, `iFlashlightShadowSize`). `iShadowBias` is 3000 at 1024 (his) and 1500 at 2048: half the texel, half the bias - a hypothesis, not measured. Ambient occlusion has his live values (0.443, radius 0.316, bias 0, smoothing 3.75), which his file did not hold (its intensity was 0).
+- Ties That Bind does not need RiotFix's anisotropic filtering (the user: the game has its own; the log agrees: 282 of the first 333 textures the game made came with all their mip levels): `TTB FullHD`, `TTB 4K` and `RiotFix.TTB.ini` now have `iAnisotropicFiltering=0` and `iAnisotropicGenerateMips=0`. That also takes the CPU-made mip levels out of the blood pool test.
+- Blood pools: with `TTB FullHD` and anisotropic/mips off they render (the user). `TTB Teste 5 Aniso sem mips` separates the two: anisotropic 16x on, `iAnisotropicGenerateMips=0`.
+- The TTB presets (`TTB FullHD`, `TTB 4K`) now carry the values the author tuned in play: `fBloomThreshold=0.05` (the fog pass runs before our bloom and mixes distant lamps with the fog colour, which took them under the old threshold of 0.25, so their halo vanished; at 0.05 it is back, tested by the author), and the depth fog at visibility 32.561, falloff 0.050, base 3.000 (the defaults of `RiotFix.ini` stay 40 / 0.2 / 0.343). The four first test presets are gone.
+- A preset may say `[Preset] Game=PIH` or `Game=TTB`; the game and the launcher list only the presets of their own game (no `Game` = both). The three presets of The Suffering got `Game=PIH`, so Ties That Bind no longer offers them. "Default" first in the list now also holds for "TTB Default".
+
+## 0.6.66h (on top of 0.6.66g) - test build
+- What SurrealEd says about the two things in question (screenshots of the user): the mirror-like ribbons on the cobblestones are a `Decoration` (model 82_18cd, material 82_0305, texture 82_01fb, 128x64 DXT5, blend alpha, baked light); the water of the street sewer is a `Water Volume` (model 7_06cd, a triangulated plane, material 7_0f7b a layered material, first layer texture 7_04e5, 64x64 DXT5, blend alpha). Both are flat, blended over and at y 0, which is how the ribbons passed every rule.
+- New `[Water] iReflectionSquareTexture` (code default 0, `RiotFix.TTB.ini` 1): a flat blended draw is water only when its stage 0 texture is square. The water textures measured are square (64x64 here; 128 and 256 in The Suffering); the ribbons' is 128x64. A draw whose texture cannot be read is left to the other rules. A line `[water] frame N: X flat blended draws ... not square` counts them. In the launcher: a checkbox ("Water Square Textures Only").
+- It is a rule from two measurements, not a proof: the sewer's other water layers and the other Ties That Bind levels' water may use other sizes. The log of 0.6.66g's `[water] a kind of draw given a reflection` lines says what else is let through; if a real water is left without reflection, the key goes to 0 and the line says which texture it was.
+- `RiotFix.ini` and `RiotFix.PIH.ini` get the key with 0, so The Suffering does not change.
+
+## 0.6.66g (on top of 0.6.66f) - test build
+- Ties That Bind, the water reflection: it also lands on things that are not water: curved translucent ribbons on a cobblestone street (screenshot of 17:26, they look like mirrors) and, with `iLogDraws=5`, a blue (added) flat sheet behind a fence. The ribbons are long and curved, so the bounding box of each is over 4 units on both sides and the short-side rule (`fReflectionMinSide`) lets them through. Two logs of the dump mode (17:13 and 17:22) hold no F10 dump at all, so the draws' own numbers are still not known.
+- Measurement, nothing in the picture changes: every kind of draw that passes the water rule is written to the log once, when first seen (`[water] a kind of draw given a reflection (frame N): texture DXT5 64x64, extent a x b units in its object, y, vertices, primitives, alpha test, blend source`), up to 48 kinds, and the counts every 3000 frames (`[water] reflected so far, kind K: ...`). No F10 and no `iLogDraws` needed: play in the street with the ribbons, then in the sewer water, and the log says what each one is. Pressing the dump key now also writes `[water] key 121 pressed: the next frame is listed`, which tells at once whether the key was read.
+- Not done on purpose: no new rule yet. A rule against the ribbons and the street sheet needs their texture and shape, which this line gives.
+
+## 0.6.66f (on top of 0.6.66e) - test build
+- Fixed (Ties That Bind, the AO alone view pure white, no slider changing it): the depth view of 0.6.66e showed the depth texture holds the scene (sky magenta, the buildings, the fence and the figure in grey), so the AO's reading was at fault. A numpy copy of the shader (`/tmp` only, same constants, the TTB projection, 24-bit depth) gave occlusion 1.000 everywhere with Ties That Bind's lengths and the right occlusion with the same room 2048 times larger. The cause: the shader divides the normal by the length of a cross product of two neighbour differences with a floor of 1 (`max r4.x, r4.x, c0.w`, squared length 1 in game units). In The Suffering that product is far above 1; in Ties That Bind (pixel step 0.006 units at 5 units away) it is about 1e-9, so the floor won and the normal was a vector of length 1e-5: V.N never passed the bias, nothing shaded.
+- The AO now always works in The Suffering's scale: B is multiplied by 2048 / `RiotUnitsPerEditor()` (1 in The Suffering, so nothing changes there) and R is `Radius` x 4096 in both games. The shader is the same bytes. The log line of a pass prints that scaled B and R.
+- Not done on purpose: the floor itself stays 1 (changing it would change The Suffering's accepted picture near walls).
+
+## 0.6.66e (on top of 0.6.66d) - test build
+- The log of 0.6.66d answered the question it asked: in Ties That Bind the scene is drawn into two render-target textures that take turns (format 21), and the depth surface the device holds at the effects' pass IS our INTZ texture's. So the white AO is not a depth surface mismatch. What is left to look at is the depth's content (cleared before the pass? or read wrongly).
+- `[Debug] iAmbientOcclusionView = 2` (the ini only; the window's switch is 0 or 1) replaces the picture with what the depth texture holds, through the flashlight map viewer's shader: grey = 1 - depth (dark = far), magenta where it holds nothing (depth 1, or beyond about 1500 units). Full magenta: the depth is empty at the pass. Grey with the room's shape: the depth is there and the AO's reading of it is what is wrong. Needs fAmbientOcclusion above 0.
+
+## 0.6.66d (on top of 0.6.66c) - test build
+- Measurement only, nothing in the picture changes. Ties That Bind, log of 0.6.66c: the ambient occlusion alone view is pure white and no slider changes it. The facts of the log: the scene the effects see is 1600x900 in format 21 (the device's back buffer is format 22), so it is a render-target texture and not the back buffer; the sprites the soft particles looked at (678 of them) were all drawn with the depth test off. The hypothesis: the game draws its scene with a depth surface other than the one the INTZ texture replaced, so the texture holds no depth (every pixel reads as sky, which the AO leaves white). New log line `[depth] at the effects' pass: ...` (up to 12 times, when the pair changes) with the scene's target, the back buffer, the device's depth surface and our INTZ texture's surface, and whether they are the same.
+
+## 0.6.66c (on top of 0.6.66b) - test build
+- Ties That Bind, first run with the bloom's call found (log of 0.6.66b): the bloom of our own, the depth fog, the ambient occlusion, the beam and the glow all run now (passes in the log, the game closed normally). But every length in them was The Suffering's: 2048 game units to an editor unit (fog, soft particles, water) and 4096 to the AO's metre, and in Ties That Bind a unit is about an editor unit. So the fog (visibility 40 x 2048) was a hundred thousand units, nothing, and the AO's radius (675 units) wider than the rooms.
+- New `RiotUnitsPerEditor()`: 2048 in The Suffering, 1 in Ties That Bind. Used by the volumetric fog, the game's distance fog, the soft particles, the two water reflections, the AO radius (2 x it, the 4096 of before) and the size of a flat draw the water census looks at (2 editor units).
+- Evidence for the factor 1 (a measurement of the logs, not of the game): the glow's light strengths are 4 to 6 in Ties That Bind against 2.4e7 to 5.4e7 (a ratio of about 2048 squared), the flashlight's reach 15 against 24576 (about 2048 to 1 with a 1.3 times shorter light), the lamp of the screenshot about 10 units away. The near plane (0.15625 against 32) does not fit as well. If the fog or the AO look wrong, the window's sliders say it quickly (visibility, falloff, base, radius).
+- `RiotFix.TTB.ini`: `fReflectionMaxObjectY` 0.5 and `fReflectionMinSide` 4 (those two are in the game's units, 1000 and 8192 in The Suffering).
+- `RiotFix.TTB.ini` had no `[Debug] iGuiWindow` (the default is 0), so the Dear ImGui window never opened in Ties That Bind: the Gui keys (`iGuiWindow`, `iGuiKey`, `iGuiReloadKey`, `iGuiShowFps`, `iGuiShowGraph`) and `iLogHitches` are in it now, as in `RiotFix.ini`. The log of the first TTB runs had no `Gui` line at all, which is how it shows.
+- `RiotFix.TTB.ini` also lacked 13 more keys of `RiotFix.ini`, and the launcher only lists what the ini holds, so these were missing from its pages in Ties That Bind: `[Controller] iAimAssist` (0; measured for TTB), `iControllerIcons`, `iControllerIconOffset`; `[AdvancedVideo] fFlashlightReach`, `fFlashlightBrightness`, `iFlashlightShadowSize`, `fFlashlightShadowAngle`, `fShadowGrazing`; `[Modding] iModLoader`, `iFlipTextures`, `iLogLoadedFiles`; `[Debug] iLogBloom`, `iDumpChunks`. Left out on purpose: the flashlight cone keys and `fCullingRenderDistance` (The Suffering only in the launcher).
+- Not changed: the units inside the pixel-light and shadow code (the shadow bias in the ini is a value of its own per game).
+
+## 0.6.66b (on top of 0.6.66a) - test build
+- Ties That Bind: the place where the scene is finished and the interface is not drawn yet is found (Ghidra, by the bloom's own constants: the grey weights 0xFF484848 and 0xFF404040 are only in FUN_00494690, whose only caller is the call at 0x4A2385). It is the same bloom draw as The Suffering's (object in ecx, three targets, 7 taps in 4 passes). Until now it was not read, so in this game the bloom, the depth fog, and very likely the ambient occlusion, the beam and the glow had no place to run (log of the first TTB run: `Bloom: not available in this game yet`, fog `NOT in place`).
+- The game's own colour field of the bloom is not read by the TTB function, so `fBloomIntensity` in mode 1 does nothing there; `iBloom` 0 (off), 1 (the game's) and 3 (our own) work. Not tested: the call may never run if the game's debug table switches the bloom off (the log would show no passes), and the depth effects were made for the projection of The Suffering (A 1, B -32; the TTB log says B -0.15625), so they may need their scale looked at once they run.
+
+## 0.6.66a (on top of 0.6.65) - test build
+- Anisotropic filtering, third step: the mip levels are made on the CPU. The log of 0.6.64e showed the video card answers D3DOK_NOAUTOGEN for DXT1, DXT3 and DXT5 (no automatic levels), so no texture was changed, and that most of the game's textures have one level only (about 270 DXT1 and 125 DXT5 against 20 with more).
+- A texture the game makes with one level (DXT1, DXT3 or DXT5, managed pool, no special use, both sides a multiple of 4 and 8 or more) is now made with the whole chain of levels. At its first use (and again after the game locks its level 0 once more through the texture) level 0 is decoded, reduced by a 2 x 2 average (colour weighted by alpha), and each level below is encoded back to the same format. The levels are ready before the game's SetTexture goes on.
+- The encoder is a fast one (colour box inset by a sixteenth, diagonal from the covariance, nearest of four colours; DXT5 alpha from its extremes). Tested outside the game on a synthetic picture: about 36 dB (DXT1, opaque texels), 33 dB (DXT3, DXT5) of colour. Not tested in the game: how the levels look on the walls, and the time of the first use of each texture (the log gives the total and the worst, in ms).
+- The log line `[aniso] mip levels made on the CPU` says how many textures were built, the time, how many failed, how many the game wrote again after their first use, and how many times a textured stage had the game's mip filter at none (those stay as they are: with no mip filter the levels are not used).
+- Not seen: what the game writes through a surface (not through the texture's own LockRect). `[Debug]`-free: no new option; `iAnisotropicGenerateMips` keeps its name (1 = on).
+
+## 0.6.65 - release (the accepted test build 0.6.64e plus the test builds 0.6.64a to 0.6.64d)
+- Everything in 0.6.64a to 0.6.64e below, accepted: the water reflection tells water from the concrete floor and from blood decals; the fog values tuned in the window are the defaults; the anisotropic filter is in (it still has little to work on: see 0.6.66a).
+
+## 0.6.64e (on top of 0.6.64d) - accepted as 0.6.65
+- Water reflection, 0.6.64d taken back: its rule ("a flat blended draw with the alpha test on is a decal") was wrong. The dumps of 0.6.64a already had the answer and it was not checked: the water's first layer (DXT5 64x64, y 0.00 in its object) has the alpha test ON, like the blood; only the layers on the D-Block floor have it off. The reflection stopped everywhere (log of 0.6.64d: 376 to 1800 draws a window left out, no `[waterplanar] first water draw`).
+- What tells the water from the blood in the dumps: the size. The water's first layers measure 16384 x 16384, 16384 x 16384 and 32768 x 32768; the decal is 1587 x 8427, 936 x 782 and 1404 x 782. New `[Water] fReflectionMinSide` (default 8192 game units, 0 = any): the short side of a flat blended draw must be at least that. The log line says how many draws were left out for being smaller. It rests on three rooms; a smaller patch of water would lose its reflection, and the count says how many draws.
+- The alpha test rule is gone.
+- Launcher: the Water settings are listed under Graphics/Water, and the anisotropic filter and its mip levels under Video.
+
+## 0.6.64d (on top of 0.6.64c) - test build (wrong, replaced by 0.6.64e)
+- Water reflection: the blood trails on the floor got a pale quad around them. The dump of frame 777 shows why: the blood decal is a flat blended draw (DXT5 256x256, 8427 units long, y 0.00 in its own object, the same plane as the floor) and passed every test of the water, so the reflection was added over its geometry. The one difference measured in the three dumps (water of one room, layers on the floor of the D-Block, this room): the decal is cut out with the alpha test (on), the water's first layers are not (off). A flat blended draw with the alpha test on now gets no reflection; the log counts them (`left without a reflection because the game cuts them out`). Rests on three dumps; a water with the alpha test on would lose its reflection, and the line says how many draws.
+
+## 0.6.64c (on top of 0.6.64b) - test build
+- Anisotropic filtering, second step. The log of 0.6.64a showed that only 1 to 2 per cent of the textures set had more than one mip level and that the game asks for a point or no mip filter almost everywhere: there was nothing for the filter to work on. New `[AdvancedVideo] iAnisotropicGenerateMips` (1; 0 in `RiotFix.TTB.ini`): a texture the game makes with one level (managed, DXT1, DXT3 or DXT5, 8 x 8 or larger, not a render target, depth or dynamic) is made with `D3DUSAGE_AUTOGENMIPMAP` and all levels, so the card fills the levels from level 0; only when `CheckDeviceFormat` says the card does it (D3D_OK). If the card refuses the changed texture it is made as the game asked. Costs about a third more video memory for those textures. The game's own mip filter is kept (none stays none: the interface stays as it is; point becomes linear on the stages the filter acts on).
+- `CreateTexture` is watched (slot 23): the log line `[aniso]` lists what the game makes (levels, usage, format, pool, how many), and which textures were changed or refused. A texture counts for the filter when it was made with more than one level or with automatic levels, by its address; `GetLevelCount` says 1 for an automatic one, which is why the count of 0.6.64a could not tell them from textures with no mips.
+- Not known until the test: whether the game itself already makes some textures with automatic levels (the list in the log says), and whether the card's automatic levels look right on DXT textures.
+
+## 0.6.64b (on top of 0.6.64a) - test build
+- Water reflection: the floor of the D-Block (concrete) was taken for water. The two dumps (F10, `iLogDraws=4`) differ in one measured thing: the water's draws lie at y = 0 of their object (0.00 in the dump of the room with water), the layers on that floor at 200000 and 181566. New `[Water] fReflectionMaxObjectY` (default 1000, game units; 0 = no limit, as before): a flat blended draw whose y is farther from 0 than that gets no reflection. The log counts them (`[water] ... left without a reflection`). The rule rests on two rooms: if some water does not lie at y = 0, it will lose its reflection and the line above says how many draws were refused.
+- Other differences between the two dumps, not used yet: the water's first layer is followed by 4 added layers (destination ONE) of the same geometry (DXT1 128x128 three times and a DXT5 64x64); the layers on the floor have none.
+
+## 0.6.64a (on top of 0.6.63) - test build
+- Volumetric fog: the values tuned in the window are now the defaults, in the code and in `RiotFix.ini` and `RiotFix.PIH.ini`: visibility 40 (was 8), falloff 0.2 (the PIH file had 1.5), base 0.343 (the PIH file had it commented out).
+- Anisotropic filtering (`[AdvancedVideo] iAnisotropicFiltering`, 0 = the game's own, 2 to 16 = degree; 16 in `RiotFix.ini` and `RiotFix.PIH.ini`, 0 in `RiotFix.TTB.ini` until it is tried there): floors and walls seen at a slant stay sharp in the distance. It acts on the game's flat textures that have mip levels and are drawn with linear filtering; render targets, depth and shadow maps keep their filter. A point mip filter becomes linear on those stages.
+- Not known yet: whether the game's textures carry mip levels. The log line `[aniso]` (every 600 frames, the first four) says how many textures were taken and how many have one level only; if none are taken, the filter has nothing to work on and the next step is to give the textures mip levels.
+
+## 0.6.63 - release (the accepted test build 0.6.62h plus the test builds 0.6.62i to 0.6.62u)
+- Water reflections ([Water] section, new in the shipped ini files): `iReflection` 4 draws each opaque draw again, mirrored about the water's plane, right after the game's own, so the water shows the ceiling, the walls and everything else the room has, not only what is on the screen (0.6.62t, 0.6.62u). Values as tuned in the window: strength 1.667, reflectance 0.368. A simple ripple moves the reflection (`fReflectionRipple`, `fReflectionRippleSpeed`).
+- On by default in `RiotFix.ini` and `RiotFix.PIH.ini` (The Suffering); off in `RiotFix.TTB.ini`, where it has not been tried. Costs about 1.3 ms a frame in a room with water. Not reflected yet: characters and the weapon in hand, particles and glass; the first frame of a water room has none; a fast camera has one frame of error.
+- Everything in the test builds 0.6.62i to 0.6.62u is in (not each of them was confirmed in play): see their entries below (the volumetric fog's live sliders and new defaults, the measurements in the Display tab, the water's identification and the screen-space reflection, kept as modes 1 to 3).
+
+## 0.6.62u (on top of 0.6.62t) - test build
+- Planar water reflection: a simple ripple. The point where the water reads the mirrored scene is moved sideways and up and down by four slow waves (no sine: a bump from the fractional part), their phases moving with the time; the displacement shrinks with the distance, so far water ripples less. The waves are laid on the view-space point of the water pixel, so they keep their size in perspective but slide with the camera (they are not fixed to the world: the water's own coordinates are not available to the shader).
+- `[Water] fReflectionRipple` (default 0.04 editor units; 0 = still) and `fReflectionRippleSpeed` (default 1), both live in the "Water reflection" group of the window. Not in the shipped ini files, so the defaults apply until they are saved.
+- Not seen on a GPU yet: if the ripple looks too strong or too weak, tell me the values you settled on.
+
+## 0.6.62t (on top of 0.6.62s) - test build
+- Planar reflection: 0.6.62s drew the mirrored scene but, in your video, as polygons shattered differently on every frame with the camera still (fact, frames 1/60 s apart). Probable cause (hypothesis, from the log's "dynamic buffers among them: 85 vertex, 85 index", which is also why the flashlight's shadow map draws at once, mode 3): the draws were replayed at the water, after the frame's later draws had overwritten the dynamic buffers they read.
+- Now each opaque draw is made again, mirrored, right after the game's own draw, while its buffers still hold its data (state block captured, target and clip plane switched, state restored: the way the shadow map does it). The plane is the one the last water draw gave, so the first frame of a water room has no reflection, and the camera's motion in one frame is the error of the mirror.
+- The log line (`[waterplanar]` every 600 frames) now gives the mirrored draws and the milliseconds per frame.
+- Still left out: skinned meshes (characters), blended draws, non-indexed draws.
+
+## 0.6.62s (on top of 0.6.62r) - test build
+- Planar reflection, still 0 draws: 0.6.62r's log says 13508 draws offered and 13504 turned away for being in another render target (fact). So the pointer of the render target the game last set is not the pointer `GetRenderTarget` gives at the water draw, or the opaque scene really goes elsewhere; the log did not say which. A target now also counts when it has the same size and format as the water's, and the first surfaces turned away or taken are logged (`[waterplanar] a draw goes to surface ...`: pointer, size, format, usage), so the next log tells which case it is.
+
+## 0.6.62r (on top of 0.6.62q) - test build
+- Fix (planar reflection): 0.6.62q's log shows `first mirrored scene: 0 draws` and every "left out" counter at 0, so no draw reached the recorder at all (fact, from the log). Probable cause (hypothesis): the census only called the recorder when the current render target was among the first 8 surfaces it had seen; RiotFix's own targets (and the one made after the Reset) fill that table. The recorder is now offered every opaque indexed draw and compares the render target the game last set (`SetRenderTarget`, own passes ignored) with the one the water is drawn into.
+- The `[waterplanar]` line now also says how many draws were offered and how many were turned away for being in another render target.
+
+## 0.6.62q (on top of 0.6.62p) - test build
+- New: `[Water] iReflection=4`, a planar reflection (the scene drawn again, mirrored about the water's plane) so the reflection no longer depends on what is on the screen. First prototype; nothing of it has run on a GPU yet.
+- How it works (the design, not yet a proven result): while water was drawn in one of the last 45 frames, every opaque indexed draw whose vertex shader starts with `m4x4 r0, v0, c0` (skinned meshes and everything else are left out) is recorded with a state block of all the game had set. At the frame's first water draw the records are drawn again into a render target of ours with c0..c3 replaced by the mirrored matrix (P becomes P - 2 (n.P + h) n, same projection), the culling reversed, and a user clip plane that keeps only what is above the water (its constant term goes through clip z = A w + B). Then the water is drawn once more, added, with `WaterPlanar.psh` (reads the target at the pixel's own screen position, times Fresnel, strength and the same visibility test as before).
+- The sliders of the screen-space mode (strength, reflectance F0) apply to this one. The first frame of a water room has no reflection (recording starts after the first water draw).
+- Left out for now: characters and anything skinned, draws that are not indexed, blended things (particles, glass). Also no ripple distortion yet.
+- The log (`[waterplanar]`): the render target, the first mirrored scene (draws, plane), and every 600 frames the time spent recording and drawing, and how many draws were left out and why. Please send the log and a screenshot of the water room with `iReflection=4`.
+
+## 0.6.62p (on top of 0.6.62o) - test build
+- 0.6.62o's reflection shader was taken (`shader made: 12 steps`, 2574 water draws given a reflection in the log) but the picture showed nothing on the water, and in the view mode only a band of coloured stripes at the bottom of the screen. Probable cause (a hypothesis, from reading the shader): a hit needed the ray to be behind the surface by less than the thickness (0.6 editor units = 1229 units), while the steps are 800 units at the start and about 2700 at the end, so the ray steps over every wall that is not near; only the near geometry (the ledge under the camera) was found. The window of a step is now the thickness plus the length of that step (constants c10 on).
+- The default reach is 10 editor units (was 6).
+- `iReflection=2` now shows red = the water pixel is not behind the scene (vis), green = how much of a hit was found, blue = Fresnel, to tell which factor is zero; `iReflection=3` is the old view (red = found, green and blue = where on the screen).
+
+## 0.6.62o (on top of 0.6.62n) - test build
+- 0.6.62n's reflection shaders were still refused (0x8876086C, the 12-step at 1472 dwords and the 6-step), so the cause was not only the unwritten texld coordinates. The shader now avoids every construct no working shader of ours uses: `mad_sat`, `lrp`, and a negated source in `mad` or `mul` (negated sources stay only in `add`, as in the working ones); the same maths with `add`, `mul`, `mad` and `mul_sat`.
+- If it is refused again, the log now says which instruction (`[waterreflection] the shader up to instruction N ... is refused`: the shader is made again with its first N instructions, as the fog's scan did in 0.6.56e), so the next change is aimed.
+
+## 0.6.62n (on top of 0.6.62m) - test build
+- Fix: 0.6.62l's reflection shaders were refused by Direct3D (0x8876086C, both the 12-step and the 6-step one, so it was not their size). Probable cause, the same one MakeAO.py documents (0.6.58e): a texld whose coordinate register had only x and y written (r7 in the steps, r1 under the water pixel). All four components are written first now. If it is refused again, the log says so and the cause is another.
+
+## 0.6.62m (on top of 0.6.62l) - test build
+- The volumetric fog's defaults are the values tuned in the window: `fVolumetricFalloff` 0.2 (was 1.5) and `fVolumetricBase` 0.343 (was 0.5); `fVolumetricVisibility` stays 8. Changed in the code, `RiotFix.ini` (where Base is now a line, not a comment) and the FullHD and 4K presets.
+
+## 0.6.62l (on top of 0.6.62k) - test build
+- Water reflections, first version (screen space; not tested on a GPU yet): `[Water] iReflection=1` (2 shows where the rays hit: red = how much was found, green and blue = where on the screen). The water is found as in 0.6.62k (indexed draw, blended over, no depth write, flat and wide, origin depth under 100000, camera above its plane); right after the game's own draw of it, the same geometry is drawn again with a pixel shader of ours that works out the 3D point of each water pixel (its own clip w times the view ray), mirrors the ray about the plane's normal (from c0..c3, as in the 0.6.62k dump), walks it in 12 steps (6 if Direct3D refuses the long shader) through the scene's depth (INTZ) and, where the ray goes behind a surface by less than the thickness, adds the colour of a copy of the scene taken before the first water of the frame, times a Fresnel term (F0 + (1 - F0)(1 - cos)^5), a strength, and a fade at the screen's edge. A water pixel behind something of the scene adds nothing (the game's depth test, done in the shader because the depth texture cannot also be the depth buffer).
+- What it cannot show: anything outside the screen or hidden behind something else in the picture (a reflection of the ceiling's far side, the back of a pipe); those rays find nothing and add nothing. Several overlapping water squares add their reflections twice. Needs INTZ and no anti-aliasing, like the volumetric fog.
+- Keys (all in `[Water]`, all live in the ImGui window's "Water reflection" group): `fReflectionStrength` 1, `fReflectionBase` 0.12 (F0), `fReflectionReach` 6 (editor units), `fReflectionThickness` 0.6 (editor units), `fReflectionEdgeFade` 20. New: `Tools/MakeWaterReflection.py`, `Source/RiotWaterReflection.c/.h`, three shaders in `Tools/Shaders/`.
+- The census's recording hooks (render states, shaders, constants, stream, texture, stage states) now ignore what RiotFix's own passes set while they draw (`RiotFlashlightShadowBusy`), as the matrix watchers already did; before, a pass's states could stay in the table.
+- `[Debug] iLogDraws` can be 0 with the reflection on: the draw hooks are then only used for the water.
+
+## 0.6.62k (on top of 0.6.62j) - test build
+- Water, second step (a measurement and a tint; nothing else changes): `[Debug] iLogDraws=5` is the water dump of `iLogDraws=4` (key `iWaterDumpKey`, F10) and also tints the water candidates, so a screenshot can say whether they are the water. The log of 0.6.62j (two dumps, same scene) showed groups of five draws on flat squares of 16384 and 32768 units, drawn after the opaque scene, not writing depth: one draw blended over (source alpha x inverse source alpha, DXT5 64x64, with the game's own shaders), three added (source alpha x one, DXT1 128x128, fixed-function pixel stage) and one added (DXT5 64x64). The far flat planes at 950000 units are the sky. A candidate is an indexed draw, stride 12, blended, no depth write, flat in its own space, at least 4096 units wide, with its origin nearer than 100000 units; it is drawn with a constant colour (the texture factor) and the game's own blend and alpha test: red = blended over, blue = added, green = any other. Look for the water floor in red with blue over it (magenta where both are), and for anything else that turns red, blue or green.
+- The dump of a FLAT draw now also gives its plane in the camera's space, worked out from c0..c3 alone: the unit normal, the pitch it implies and how far the camera is above it. Every horizontal plane (the water, the floor) must give the same normal; if the water's does not, it is not horizontal or the method is wrong, and the log says which.
+- `[water] tinted so far` is written every 600 frames. The census's texture stage table starts at -1 (never set) as its text always said.
+
+## 0.6.62j (on top of 0.6.62i) - test build
+- The window's Measurements page is gone: its frame rate line, frame time graph and picture size are at the top of the Display page, under the two checkboxes.
+
+## 0.6.62i (on top of 0.6.62h) - test build
+- The depth fog is live in the window: a "Volumetric fog" section with Visibility, Falloff and Base (fVolumetricVisibility, fVolumetricFalloff, fVolumetricBase, which Save writes to [Fog]). Only there when [Fog] iVolumetric is 1 or 2 at start-up. The colour (sVolumetricColour, text) and the mode stay in the .ini.
+
+## 0.6.62h (on top of 0.6.62g) - test build
+- Default preset keeps fLODRenderDistance=0 (always the full mesh) and fCullingRenderDistance=2.0 (twice the object draw distance), as in FullHD and 4K: they are fixes for characters and scenery that are not drawn, which the game's own values bring back (seen in play with the 0.6.62f Default: the character's body and parts of the scenery missing, with the shadow and the weapon still drawn). Cause not proven; the test is the same place with these two set.
+
+## 0.6.62g (on top of 0.6.62f) - test build
+- Launcher: a commented-out text setting without a type letter (`;FlashlightVolumetricFogColour=E0E8FF`) was read as a comment and glued to the description of the setting under it (Ambient Occlusion showed its text). It is now recognised as a disabled setting, as `;iWidenCulling=1` already was.
+
+## 0.6.62f (on top of 0.6.62e) - test build
+- Default preset keeps the [Modding] settings as in FullHD and 4K (cache budgets and the mod loader), as the author asked.
+
+## 0.6.62e (on top of 0.6.62d) - test build
+- Launcher: choosing a preset in the box now asks "Apply the preset?" (Yes sets it in the list; nothing is written until Save). The Apply button applies without asking, as before.
+- Default preset also keeps on what the original needs to run today, as the author chose: the 60 frame cap (iMaxFrameRate), widescreen (iWidescreen, iOriginalHUDPos), readable documents (fDocumentsScale 0.84, fDocumentsZoom 3) and the audio fixes (iFixVoiceEndDelay, iFixSoundTailHold, iEngineReverbThroughEax).
+
+## 0.6.62d (on top of 0.6.62c) - test build
+- Default preset keeps four groups on, as the author asked: the intro skip, the version in the title, the window and cursor handling (borderless, cursor held and hidden, idle when inactive) and the controller (iEnable, rumble, analog walk, icons). The rest stays at the game's own.
+
+## 0.6.62c (on top of 0.6.62b) - test build
+- Presets reworked: Default is now the game as it was, as if RiotFix were not there (54 keys: intro, widescreen, FOV, HUD, borderless, frame cap, shadows, light, bloom, fog, particles, interface outline, audio fixes, caches, mod loader, controller). The window, the log and the debug keys are not touched, so the window can still be used to apply another preset. FullHD and 4K carry the same keys with the values of the author's RiotFix.ini (everything RiotFix adds), plus shadows at 1024 or 2048. Applying Default and then FullHD brings every setting back.
+
+## 0.6.62b (on top of 0.6.62a) - test build
+- Launcher: a Preset box and an Apply button beside Save, listing the files of the Presets folder (Default first). Apply sets the preset's settings in the list as if typed, so nothing reaches RiotFix.ini until Save, and Undo works on each; a key the preset names that the file does not have is skipped and counted.
+
+## 0.6.62a (on top of 0.6.61s) - test build
+- Presets: a `Presets` folder beside RiotFix.ini holds small .ini files with the same sections and keys (Default, FullHD, 4K). The window has a new Presets tab with an Apply button for each: it writes the preset's lines into RiotFix.ini (the old file is kept as RiotFix.ini.bak), reads the live settings again and says how many are live now; the rest are read when the game starts, so the game must be restarted. A key a preset does not name is left as it is.
+- Default = the game's own graphics (every RiotFix effect off, shadows 256, the game's bloom). FullHD = shadows 1024 (flashlight map 1024, depth threshold 900) and the graphics options. 4K = shadows 2048 (flashlight map 2048, depth threshold 300) and the same options. The values come from the tests of this session; not yet compared in play.
+- Build.bat and Build.sh copy Presets to Build\Presets. The launcher does not list presets yet.
+
+## 0.6.61s (on top of 0.6.61r) - test build
+- Save to RiotFix.ini wrote every live key with three decimals, so integer keys came out as `iShadowBias=300.000`; keys with the integer letter are now written as integers.
+- The depth threshold slider goes to 4096 (one metre), was 1000. The log gets a `[shadowmap] flashlight depth map NxN, half angle` line, to see which size a run used.
+
+## 0.6.61r (on top of 0.6.61q) - test build
+- The window opens at 780 wide and 70% of the picture's height (at most 820), so the labels and the Default buttons are not cut.
+- New `[AdvancedVideo] iFlashlightShadowSize` (256 to 4096, was fixed at 1024, read at start-up) and `fFlashlightShadowAngle` (15 to 80 degrees, was fixed at 40, live slider in Shadows). Test of the hypothesis that the blocks on far, slanted floors come from the depth map's resolution; not yet confirmed in play.
+
+## 0.6.61q (on top of 0.6.61p) - test build
+- Live settings page: one collapsing section for each group (Shadows, Ambient occlusion, ...) in a scrolling area, in place of a tab for each; the Reload and Save buttons stay in view under it. The first section starts open.
+
+## 0.6.61p (on top of 0.6.61o) - test build
+- Shadows tab: new slider `fShadowGrazing` (0.01 to 0.5, was a fixed 0.2), the smallest cosine the flashlight shadow's slope term uses. Under it the term stops growing, which is where a floor seen at a very shallow angle by the flashlight can still shade itself in blocks. Whether that is the cause of the blocks seen on a floor far below the player is a hypothesis; this slider is the test.
+
+## 0.6.61o (on top of 0.6.61n) - test build
+- Names: what was called a bias is called a threshold in the window and in the launcher: Shadow Depth Threshold (`iShadowBias`), Shadow Slope Threshold (`iShadowSlope`) and Ambient Occlusion Angle Threshold (`fAmbientOcclusionBias`). Only the names changed; the keys in RiotFix.ini are the same.
+
+## 0.6.61n (on top of 0.6.61m) - test build
+- Shadows tab: new sliders for the flashlight shadow's slope (`iShadowSlope`, percent of a map texel per unit of surface slope), the spread of its soft filter (`fFlashlightShadowSpread`, used by filter 2 only) and the number of samples of the soft shadow blur (`iSoftShadowsSamples`, odd, 3 to 15; live only when `fSoftShadows` was above 0 at start-up).
+
+## 0.6.61m (on top of 0.6.61l) - test build
+- Window: the Live settings page has one tab for each group (Ambient occlusion, Flashlight, Shadows, Soft particles, Volumetric lightning), instead of one long list. New in Shadows: the soft shadow blur (`fSoftShadows`) and the fade-out distance of shadows (`fShadowRenderDistance`), each live only when it was on in the file at start-up (the first because it is what puts the blur in, the second because it is what hooks the game's fade), plus the flashlight shadow bias.
+- Fixed a hitch of about 30 ms every 300 frames in play (found with the hitch log: the frames fell exactly 300 apart with no shader made and no file read): the flashlight shadow's probe, a measurement that locks the vertex buffers of some draws every 300 frames, ran in every session. It now runs only with `[Debug] iShadowProbe=1`. That it was the cause is the most likely reading, not proven: the next hitch log will say.
+
+## 0.6.61l (on top of 0.6.61k) - test build
+- Flashlight in the window (group Flashlight, The Suffering with `iFlashlightPerPixel=1`): `fFlashlightReach` (how many times farther the light reaches; the fall-off is divided by its square, and the flashlight's depth map takes the same reach), `fFlashlightBrightness` (the strength; since the light fades with the square of the distance from its axis, a stronger light lights a wider circle) and the shadow bias `iShadowBias`. Draws the pixel path does not take keep the game's flashlight at the game's reach.
+
+## 0.6.61k (on top of 0.6.61j) - test build
+- Hitch log: `[Debug] iLogHitches=25` writes a `[hitch]` line to RiotFix.log for every frame longer than that many milliseconds, with the time since start-up and, for that frame alone, the vertex shaders the game made, the pixel shaders RiotFix made and the file reads (and KB) the process did. It tells a stutter caused by a shader made in mid-game from one caused by the game loading a room.
+
+## 0.6.61j (on top of 0.6.61i) - test build
+- Frame time graph that stays on screen while you play, with the window shut: `[Debug] iGuiShowGraph=1` (also a box on the window's Display page). It sits under the frame rate and shows the last 240 frame times, their average, the worst, and how many were over 25 ms, to catch a stutter as it happens. The record is now taken every frame whichever page is open (before, the Measurements page only recorded while it was on screen, so a hitch could be missing from it).
+
+## 0.6.61i (on top of 0.6.61h) - test build
+- Launcher: the tabs are a tree of categories on the left (like the Sequences tree of the Unreal editor), and the settings of the chosen category are on the right. A folder lists everything in the folders under it. Graphics holds Anti-Aliasing, Lighting (the flashlight and the per-pixel lights), Shadows, Ambient Occlusion, Bloom, Volumetric Lightning, Fog, Particles and Distance and Detail; General, Video, Interface, Audio, Controller, Modding and Debug are as before. The category of a setting is decided by the table `Categories` in Launcher/LauncherOptions.c. The search still looks in every category.
+
+## 0.6.61h (on top of 0.6.61g) - test build
+- Volumetric lightning: the window now has sliders for the intensity (both the beam and the glow, `fVolumetricLightning`), for the beam's and the glow's share of it (new keys `fVolumetricLightningBeam` and `fVolumetricLightningGlow`, 0 to 4, 1 = as before) and, as before, the glow radius. A slider only changes a half that was on when the game started (`fVolumetricLightning` above 0 in the file then).
+
+## 0.6.61g (on top of 0.6.61f) - test build
+- The window's "Start" buttons are called "Default" (they still put the slider back to the value the game started with).
+
+## 0.6.61f (on top of 0.6.61e) - test build
+- The window's sliders take a typed number on a double click (Ctrl + click does it too): type the number and press Enter; a number out of the slider's range is held to it.
+
+## 0.6.61e (on top of 0.6.61d) - test build
+- Ambient occlusion: the filter that smooths the occlusion runs more than once, `fAmbientOcclusionSmoothing` (1 to 4, start 2; also a slider in the window). From the second run on the taps are twice as far apart as in the run before, to take out the hatching of the turned angles. The depth term still keeps the edges. 1 is the old behaviour.
+
+## 0.6.61d (on top of 0.6.61c) - test build
+- The window has a "Save to RiotFix.ini" button: it writes every live setting as it is now into its line of the file (a missing line is added at the end of its section, the other lines are left alone). The first save of a run keeps the old file as RiotFix.ini.bak, and "Start" then goes back to what was saved.
+
+## 0.6.61c (on top of 0.6.61b) - test build
+
+- **Ambient occlusion, a check box in the window:** the *Live settings* page has "Show the occlusion alone" (the old `[Debug] iAmbientOcclusionView`, now changeable while the game runs): the picture is replaced by the occlusion, white where nothing shades and darker where something does, so the radius, the angle bias and the intensity can be judged by their pattern. It is live only when the occlusion is on in the file at start-up, like the sliders. `RiotLive` now has switches (check boxes) as well as numbers.
+- **Launcher texts:** the labels "to start with", "the start" and "the game's own" of the value lists (bloom, ambient occlusion, light intensity, shadow, LOD, culling and interface size) read "On".
+
+## 0.6.61b (on top of 0.6.61a) - test build
+
+- **RiotFix's own window (Dear ImGui) is back.** `[Debug] iGuiWindow=1` (key `iGuiKey`, Insert) shows it over the game; the mouse and the keyboard go to it while it is open. It needs a build with Dear ImGui (`Vendor/imgui`, see `Docs/ImGui.md`); without it the build links a stub and the option only writes a line to the log. Build.sh and Build.bat have the Dear ImGui branch again, and the sources of the window moved back from `Parked/Gui/` to `Source/` (`RiotGui.c`, `RiotGuiBridge.cpp`, `RiotGuiStub.c`).
+- **Live settings:** a new small module, `RiotLive`, lets an effect show the numbers it uses every frame: ambient occlusion (intensity, radius, angle bias), soft particles (range, smallest sprite) and the glow radius of the volumetric light. The window's *Live settings* page has a slider for each, with the line to write in RiotFix.ini to keep the value, and a *Start* button that puts one back. A setting is live only when its effect is on in the file at start-up (the depth texture is asked for then).
+- **Reload RiotFix.ini:** the window's button, and the key `iGuiReloadKey` (F8, with the window shut as well), read the live settings from the file again.
+- **Measurements:** a page with the frame time of the last 120 frames, to see what a setting costs. The spheres that show a range in the world (the flashlight, the ambient occlusion radius) are not here yet.
+
+## 0.6.61a (on top of 0.6.60) - test build
+
+- **Launcher:** a search box at the top right: what is typed is looked for (any case) in the name, the key and the description of every setting, and the list shows the matches from all the tabs; clicking a tab, or emptying the box, goes back to the tab.
+- **Launcher texts:** "the game's own choice / size / limit" now read "Default" (the refresh rate, the vertical sync, the document size and the document zoom); the light intensity's "1.0 - a start" reads "1.0 - on".
+- **Launcher, field of view:** the lists name the values that suit 16:9 (83, 85, 96) and 21:9 (100, 102, 111): they keep the height of the picture the game shows on a 4:3 screen. 0 (Default) does the same by itself.
+
+## 0.6.60 (on top of 0.6.59)
+
+- **Soft particles now work in first person.** The sprites of the first-person view (stage 0 modulates the texture by the diffuse colour, stage 1 adds the diffuse colour, no stage-1 texture) were refused as "other texture stages" and so were never softened; they are now, with the same shader as the others (0.6.60c). Sprites that write the stencil (the game's bloom mask) are drawn in two passes: the soft one with the stencil off, then the game's own sprite again with the colour off so the mask is the same (0.6.60d). The picture was washed out in first person while it was tried: the first version of the shader added the diffuse colour of that stage 1, which the game's own picture does not show; it is not added any more (0.6.60f, confirmed in game with the live switch of 0.6.60e, which is gone again together with `iSoftParticlesDebugKey`).
+- `[Debug] iWaterDumpKey` (F10, with `iLogDraws=4`) dumps the draws of a frame to look for the water (0.6.60a); kept as it was.
+- Closes 0.6.60a-f.
+
+## 0.6.60f (on top of 0.6.60e) - test build
+
+- **Soft particles, the wash-out found:** the 0.6.60e log (switch F11) has no sprite in two passes in the scene where it happens, and the picture is washed in its modes 1 and 2 (the soft shader) and not in 0 and 3 (the game's colour): so it is not the stencil, and (0.6.60b's range 0.01 test) not the depth fade either. What is left is what the soft shader does to the colour of a sprite whose stage 1 is ADD current + diffuse (the first-person sprites; the third-person ones have no stage 1 and are fine): it added the diffuse colour, which the game's own picture does not show. Hypothesis: the driver does not run that stage when its alpha operation is DISABLE. Now such a sprite is softened like the others (stage 1 ignored). The F11 modes are: 0 the game's, 1 as configured (new), 2 the 0.6.60d colour (the diffuse colour added), 3 the game's colour in the two stencil passes. The stencil replay is on in 1 and 2 again.
+
+## 0.6.60e (on top of 0.6.60d) - test build
+
+- **Soft particles, a live switch to find the wash-out:** in first person with `iSoftParticles=1` the flashlight's pool turns white and the smoke thick, even with `fSoftParticlesRange=0.01` (so it is not the depth fade); in third person, and with soft particles off, it does not. `[Debug] iSoftParticlesDebugKey` (default 122 = F11, 0 = off) cycles four ways of drawing the same scene without leaving it: 0 the game's own draws, 1 as configured, 2 soft shader with the stencil off and no replay, 3 the game's own colour in the two stencil passes (no soft shader). Each press writes to the log how many sprites the mode just left drew and the new mode. No change to what is drawn until the key is pressed.
+
+## 0.6.60d (on top of 0.6.60c) - test build
+
+- **Soft particles in first person, the stencil:** the 0.6.60c log shows the stage setup now accepted (0 refused for it) and every first-person sprite refused for "stencil on" (154200 of 154200 candidates in one window). The game's stencil is the bloom's mask. A sprite that only tests the stencil is softened as it is; one that writes it (a pass, fail or depth-fail operation other than keep, with a write mask) is drawn twice: the soft pass with the stencil off, then the game's own sprite again with the colour write off, so the mask gets what the game's call gave it. The log writes one `[softparticles] a sprite with the stencil on` line for each different stencil state (up to 6) with the operations and which way it went. A hypothesis, from the Direct3D rule that a texture cannot be read while its surface is written: that this is why stencil was refused.
+
+## 0.6.60c (on top of 0.6.60b) - test build
+
+- **Soft particles in first person:** the log of this build showed that every sprite refused for "other texture stages" (56906 candidates in one window, 53684 refused) has the same stage setup: stage 0 modulate, stage 1 ADD of the current result and the diffuse colour (no texture, no alpha operation), stage 2 off. The sprite is now softened with a second pixel shader (`SoftParticleAdd.psh`, the same as `SoftParticle.psh` plus the diffuse added to the colour after the modulation). A hypothesis to check in game: that the alpha of the sprite is the one of stage 0 (the stage 1 alpha operation is off, which Direct3D leaves undefined). Test: smoke or fire seen in first person must fade where it touches walls and floor, and look the same as before away from them (`iSoftParticles=2` paints the sprites that would change).
+
+## 0.6.60b (on top of 0.6.60a) - test build
+
+- **Soft particles in first person (a measurement, no change in behaviour):** the log now writes one `[softparticles] stage 1 of a sprite left alone` line for each different stage-1 combiner among the sprites the module leaves alone for "other texture stages" (up to 12): the colour and alpha operations and arguments of stage 1, whether stages 0 and 1 hold a texture, stage 2's operations, the texture factor and the first vertex's diffuse and specular colours. The 0.6.60a log shows every candidate refused in first person for this reason, with stage 1 set to ADD; this says what that ADD adds, which decides whether the sprite can be softened with it reproduced.
+
+## 0.6.60a (on top of 0.6.59) - test build
+
+- **Water, first step (a measurement, no effect yet):** `[Debug] iLogDraws=4` turns the draw census off and gives the key `[Debug] iWaterDumpKey` (default 121, F10): it lists every draw of the next frame with its texture (format and size), blend, depth write, shaders, the draw's place on the screen and the extent of its geometry, marking the flat ones (`FLAT`). The water is found by being a big flat draw (the water textures 7_0344 to 7_0349 are 128x128 or 256x256, DXT1 or DXT5), not by a texture name. It changes nothing in the game. Lines start with `[water]`.
+
+## 0.6.59 (on top of 0.6.58, release: 0.6.58a to 0.6.58l closed)
+
+- **Ambient occlusion** (`fAmbientOcclusion`, `fAmbientOcclusionRadius`, `fAmbientOcclusionBias`, `iAmbientOcclusionResolution`, test view `[Debug] iAmbientOcclusionView`): corners and creases darkened from the scene's depth, filtered by a blur and an upsample that only mix pixels of the same surface. Details in 0.6.58d to 0.6.58l below.
+- **Volumetric lightning stage 2:** the glow of the scene's other point lights, with the flashlight's beam under the one key `fVolumetricLightning` (+ `fVolumetricLightningRadius`). Its strength and radius are still the first guesses (0.6.58a to c).
+- **The pass no longer turns off** when few draws are on the screen (looking down, close to a wall): once a camera has been worked out, the projection that matches it is taken with 3 draws or more (0.6.58k).
+- Fog, Particles and their keys now sit in the Advanced Video tab; bloom mode 2 removed; `iLightsPerPixel` is `iPerPixelLightning` (0.6.58c).
+
+## 0.6.58l (on top of 0.6.58k) - test build
+
+- **Ambient occlusion resolution:** `[AdvancedVideo] iAmbientOcclusionResolution`, the divisor of the scene's size the occlusion (and its filters) is worked out at: 1 full size, 2 half size (the start, as before), 4 quarter. Any other value falls back to 2 with a line in the log. Full size is the finest and is four times the work of half size. The Launcher lists it as Ambient Occlusion Resolution.
+
+## 0.6.58k (on top of 0.6.58j) - test build
+
+- **Looking down turned the volumetric pass off** (fog, ambient occlusion, beam and glow all run in the same pass): the pass needs a camera, which is worked out from the projection that 20 or more draws of the frame use, and with the camera looking at the floor there are fewer (the log: 17 of 20). Once a camera has been worked out, the projection that matches it (same A, B, sx, sy) is now taken with 3 draws or more; its up comes from this frame's draws, or the last known one. The window line of the log counts those frames ("with the camera of a few draws").
+
+## 0.6.58j (on top of 0.6.58i) - test build
+
+- **Ambient occlusion, the dithering at its edges:** the plain 3 x 3 filter is replaced by filters that look at the depth: a blur along x and along y of the half-size occlusion in which a neighbour on another surface (its view depth 5 per cent or more away) counts for nothing, and an upsample into the scene that only mixes the four nearest half-size pixels that lie on the pixel's own surface (`AmbientOcclusionBlur.psh`, `AmbientOcclusionComposite.psh`, written by `Tools/MakeAO.py`). On the synthetic scene of the simulator the high-frequency noise at the edges drops to about half and the edges stay sharp. If the driver refuses those shaders, the log says so and the plain filter of before is used.
+
+## 0.6.58i (on top of 0.6.58h) - test build
+
+- **Ambient occlusion, the streaks:** the test view of 0.6.58h showed them in the occlusion itself, on flat floor (hatching along the lattice of the per-pixel angle). A simulated flat floor gives none, so the floor of the game is not an exact plane in the depth (hypothesis). New: an angle bias (`[AdvancedVideo] fAmbientOcclusionBias`, 0.15 to start with): a neighbouring surface shades a point only above that angle. Fixed: the sideways offset of the samples used height/width where it should use sx/sy (the disc was 16 per cent too wide in your game).
+
+## 0.6.58h (on top of 0.6.58g) - test build
+
+- **Ambient occlusion works** (0.6.58g log: shader made with 10 samples, a half-size 16-bit target). Reported: faint horizontal stripes on the floor. Not found yet; one real fault fixed on the way: a half-size pixel's centre lies exactly on the edge between two texels of the depth texture, where a point read takes either one by rounding, so the depth could be one row out from one pixel to the next. The reads are now made at the centre of a texel.
+- New test, `[Debug] iAmbientOcclusionView=1`: the picture is replaced by the occlusion alone (white = none), to see whether the stripes are in it and what they look like.
+
+## 0.6.58g (on top of 0.6.58f) - test build
+
+- **Ambient occlusion:** the probes of 0.6.58f found it: the driver accepted the position, the four neighbours and the choice between them, and refused the step with the normal (the `nrm` instruction). The normal and the dither's direction are now made with dp3, rsq and mul, which the accepted shaders use; the arithmetic is the same (checked in the simulator). The probes are now nine, with the normal split in three, in case something else is refused.
+
+## 0.6.58f (on top of 0.6.58e) - test build
+
+- **Ambient occlusion:** Direct3D refused the shader again (0.6.58e, 0x8876086C). The texture-coordinate offsets and the dither's constants are now copied to temporaries before use (the accepted shaders never read a coordinate and a constant in one instruction). And when the whole shader is still refused, the game now tries seven shorter pieces of it and the log says which were accepted (`[ao] probe N`), so the part the driver dislikes shows.
+
+## 0.6.58e (on top of 0.6.58d) - test build
+
+- **Ambient occlusion:** Direct3D refused both shaders of 0.6.58d (0x8876086C). The shader now writes all four components of the register it reads textures with, uses no `abs` and no constant as the first operand of its last steps (what the shaders it accepts do); the arithmetic is unchanged. If it is refused again, the log says so and the pass stays off.
+- `iLightsPerPixel` is now `iPerPixelLightning` (the old name is still read when the new one is missing).
+
+## 0.6.58d (on top of 0.6.58c) - test build
+
+- **Ambient occlusion** (`[AdvancedVideo] fAmbientOcclusion`, default 0 = off, 1.0 is a start; `fAmbientOcclusionRadius`, metres, 0.5 to start with). Darkens corners and creases (a wall meeting the floor, the foot of a box) from the scene's depth: per pixel at half size, the surface's normal from the neighbours' depth, 10 samples on a disc turned by a different angle in every pixel (Alchemy AO), filtered and multiplied into the scene before the interface, under the beam and the glow. It is a post-process: it also darkens lit surfaces, and what the game draws without depth (glass, sprites) causes none. The filter does not look at depth, so a faint halo can show beyond an edge. Needs the INTZ depth texture, like [Fog] iVolumetric. New: `Source/RiotAmbientOcclusion.c/.h`, `Tools/MakeAO.py` (writes `AmbientOcclusion.psh`, 10 samples, and `AmbientOcclusionShort.psh`, 6, used if the first is refused). Its arithmetic was checked in a simulator on a synthetic scene; not on a GPU yet. The launcher shows both on Advanced Video.
+
+## 0.6.58c (on top of 0.6.58b) - test build
+
+- **Launcher:** the Fog and Particles tabs are gone: their settings are listed on Advanced Video. Names: Volumetric Fog (`iVolumetric`), Soft Particles (`iSoftParticles`, now a list: off, on, test view), Volumetric Lightning (`fVolumetricLightning`) and Volumetric Lightning Radius (`fVolumetricLightningRadius`).
+- **Bloom:** mode 2 (the veil over the whole scene, which blew out the picture and the menus) is removed, from the launcher and from the game's code. A `2` in the file is read as 1, the game's own, and the log says so.
+
+## 0.6.58b (on top of 0.6.58a) - test build
+
+- **One key for both:** `[AdvancedVideo] fVolumetricLightning` turns the flashlight's beam and the glow of the other lights on and off together (0 = off), and its value is the intensity of both. It replaces `fFlashlightVolumetricFog` and `fLightGlow` (the old names are no longer read: rename it in your own .ini). `fVolumetricLightningRadius` replaces `fLightGlowRadius`. `VolumetricLighting` is read as well, for the spelling. `FlashlightVolumetricFogColour` stays.
+
+## 0.6.58a (on top of 0.6.58) - test build
+
+- **Volumetric lighting, stage 2: the glow of the scene's other lights** (`[AdvancedVideo] fLightGlow`, default 0 = off; `fLightGlowRadius`). Every draw whose vertex shader lights with point lights (P and G of the game's shaders: lamps, fires) hands its lights to the pass, which dedupes them by their place in the camera's view space, keeps the 24 that matter most and draws each one's scattering into the same half-size picture as the beam, filtered and added the same way. A light is a glow whose density falls as 1 / (d^2 + e^2)^1.5 around it, integrated in closed form along each pixel's view ray up to the scene's depth (`Tools/Shaders/GlowPoint.psh`), so a surface in front of a light cuts its glow. The glow does not know about walls between the camera's ray and the light's other side: a light behind a wall can show a faint halo through it. The `[glow]` log lines give the first lights (view position, strength, colour, size) to tune it.
+
+## 0.6.58
+
+- **Volumetric lighting, stage 1: the flashlight's beam through the air** (`[AdvancedVideo] fFlashlightVolumetricFog`, default 0 = off; 1.0 is a good start). The beam is ray-marched against the flashlight's depth map (so objects cut it), drawn at half size, filtered, tinted with the flashlight's own colour as the game sets it (`FlashlightVolumetricFogColour` overrides) and added to the scene before the interface. It needs `iFlashlightDynamicShadow=1` and works with `[Fog] iVolumetric` 0 or 1.
+- Fixed on the way (0.6.57d to g): the filter shader Direct3D refused (now ps_2_x, with a plain-copy fall-back); the crash when the flashlight had no map, pose or camera for a frame (the beam used an unfilled view structure).
+- The crash log names the step a RiotFix pass was in (`RiotFix was in: ...`), and the beam checks the flashlight's map before using it.
+
+## 0.6.57g (on top of 0.6.57f) - test build
+
+- **Fix: the crash of 0.6.57d/e/f.** When the flashlight had no map, pose or camera for a frame, the beam still went on with a view structure nobody had filled: its map pointer was whatever the stack held, and it was the fog colour's red (19/255 as a float, 0x3d989899, the same in every log). Direct3D was handed that as a texture. The structure is now cleared and the beam runs only when the flashlight's view was really given. The checks and log lines added in 0.6.57e/f stay for now.
+
+## 0.6.57f (on top of 0.6.57e) - test build
+
+- **Diagnosis of the crash (0.6.57e's log: `RiotFix was in: beam: SetTexture(1, flashlight map)`, twice with the same bad pointer inside d3d9.dll).** The beam now asks Direct3D what stage 1 holds and the flashlight map's size and format before binding it, logs the map's address and what stage 1 held whenever either changes (`[beam] flashlight map at ...`), frees stage 1 before binding, and skips the frame if the map is not a usable R32F texture. The crash log names the step and the addresses.
+
+## 0.6.57e (on top of 0.6.57d) - test build
+
+- **Diagnosis only:** the crash log now says which Direct3D call of the beam pass was running (`RiotFix was in: ...`), because 0.6.57d crashed inside d3d9.dll about 30 frames after the first beam pass with no clue in the log of which call it was.
+
+## 0.6.57d (on top of 0.6.57c) - test build
+
+- **Fix: 0.6.57c drew no beam at all.** Its log showed the filter shader refused by Direct3D (0x8876086C), so the beam stayed off for the session. The filter is now a ps_2_x shader, like the beam shader that Direct3D takes, with the texture offsets worked out one component at a time. If Direct3D still refuses it, a plain copy shader (one bilinear read, no 3 x 3 filter) takes its place and the log says so.
+
+## 0.6.57c (on top of 0.6.57b) - test build
+
+- **The beam is now drawn at half size and filtered.** The pattern the beam's dither left on the edge of the cone is gone: the beam goes into a half-size target (a quarter of the pixels, half-float where the card has it), a 3 x 3 filter takes the pattern out and the result is added to the scene. Expect a little haze at the edges of objects that stand in front of the beam (the filter does not look at depth).
+- **The beam has the flashlight's own colour.** It is read from the spot block the game sets for the flashlight and kept as bright as its brightest channel, so `fFlashlightVolumetricFog` still decides how bright the beam is. `FlashlightVolumetricFogColour` in the .ini overrides it. The log (`[beam] pass 1`) shows the colour the game gave.
+
+## 0.6.57b (on top of 0.6.57a) - test build
+
+- **The beam's key is now `fFlashlightVolumetricFog`** (and `FlashlightVolumetricFogColour`); the old `fFlashlightBeam` is no longer read, so a `.ini` that has it must be renamed.
+- **The beam is ten times fainter for the same value.** The 0.6.57a log showed the pass working (16 steps accepted, 549 of 600 calls with the flashlight's map), but at 1.0 a ray down the beam added about 0.7 to the picture, which the game's bloom turned into a white disc. 1.0 now adds about 0.07; raise it if it is too faint.
+
+## 0.6.57a (on top of 0.6.57) - test build
+
+- **New: the flashlight's beam through the air (volumetric light), stage 1.** `[AdvancedVideo] fFlashlightVolumetricFog` (0 = off, 1 = normal, higher = brighter; `FlashlightVolumetricFogColour` = RRGGBB). The same pass that draws the volumetric fog now walks each pixel's view ray in 16 steps up to the scene (8 if the video card refuses the long shader), asks the flashlight's depth map at each step where the light reaches, and adds the light inside the cone to the picture. Walls and objects that shadow the flashlight cut the beam. Works with `[Fog] iVolumetric=0`. Needs `iFlashlightDynamicShadow=1`. Log lines start with `[beam]`.
+- Not yet: the other lights (stage 2, only after this is seen working). Expected faults to look for: flicker in the frames without a pose, noise at 16 steps, a halo around the weapon.
+
+## 0.6.57 (on top of 0.6.56y) - release
+
+- **The flashlight's dynamic shadow through alpha-tested textures is closed.** What the 0.6.56 test builds settled: the chain-link fence, the leaves and branches of the trees and the grass go into the flashlight's depth map with the texture's alpha (`iFlashlightShadowBlendedRef=2`, `iShadowMapAlphaCut=1`), the camera-motion instability is gone (0.6.56u), and the shadow edge through the fence is defined with `iFlashlightShadowFilter=1`. No code change from 0.6.56y.
+- Known, not tested: glass and light shafts with `iFlashlightShadowBlendedRef=2`; if one becomes a shadow it should not cast, set the key to 0. Open from before: the window of about 600 frames without a pose, the fog over the fence, TTB bloom, the widescreen scenery bug.
+
+## 0.6.56y (on top of 0.6.56x) - test build
+
+- **The chain-link fence and the leaves are on by default.** The key moved from `[Debug] iShadowMapBlendedRef` (default 0) to `[AdvancedVideo] iFlashlightShadowBlendedRef`, default 2. The 0.6.56x tests showed the lattice in the corner map, and neither the smoke and steam of the flashlight nor anything else odd got into it (log 7e03313a: 2 blended draws let in per window, 27 to 30 left out). Glass and light shafts were not tested yet; 0 turns it off. The old `[Debug]` key is no longer read.
+- **`iFlashlightShadowFilter` defaults to 1** (2 x 2 texels weighted), was 2 (4 x 4): the edge through the fence is better defined (user test). The four ini files were updated. 2 and `fFlashlightShadowSpread` work as before.
+
+## 0.6.56x (on top of 0.6.56w) - test build
+
+- **The chain-link fence gets a consumer.** The 0.6.56w dump (frame 1401) showed the fence object (origin 2882 deep, four draws): the posts and rails opaque (DXT1 32x32, fate `d`) and the lattice as two draws of 132 vertices (236 and 4 primitives), texture DXT5 128x128, blend source alpha x inverse source alpha, **depth write off**, alpha test greater with **reference 2**. `RiotFlashlightShadowNoteConsumer` only noted source alpha x inverse source alpha draws with depth write on, so the lattice never had a consumer and stayed `b` whatever `iShadowMapBlendedRef` was. Now depth write does not matter.
+- To let the lattice in, set `iShadowMapBlendedRef=2` (the lattice's reference; the leaves keep their 200). With 0 nothing blended is admitted, as before.
+- Not changed: the default behaviour, the opaque draws, the grass (99x167, reference 200 or 2, always `d`). Also seen and left alone: a second draw of the posts' geometry (224 vertices, 425 primitives, DXT5 128x128, blend one x source alpha, alpha test off, draw 131) stays out; it has no alpha test to copy.
+
+## 0.6.56w (on top of 0.6.56v) - test build
+
+- **Measurement only: the F9 dump now ends each line with what the game had set at that draw** (blend on or off with source and destination, depth write, alpha test with function and reference, and the format and size of the texture in stage 0). Nothing else changes; `iShadowMapBlendedRef` works as in 0.6.56v.
+- Why: in the 0.6.56v test (`iShadowMapBlendedRef=128`) the leaves of the trees went into the corner map (the dump shows 4 blended draws of DXT1 256x256 and 64x64 as `a`, "drawn with the texture's alpha"), but the chain-link did not. The log says 19,594 of the blended draws seen in a sampled window had no consumer: the game's own draw of that geometry was never noted, because a consumer is only noted for blending destination-alpha x one or source alpha x inverse source alpha with depth write and alpha test on (`RiotFlashlightShadowNoteConsumer`). The fence lattice (`7_00dc`, DXT5 128x128) is not in any dump with a texture, so its draws are probably blended some other way. The new line says which way, and whether its texture is in stage 0 at the moment of the spot draw.
+- Not changed: the default behaviour, the 99x167 draws (grass, always in the map with their alpha), the stability fix of 0.6.56u.
+
+## 0.6.56v (on top of 0.6.56u) - test build
+
+- **Test: blended draws with a hard alpha test can now go into the flashlight's depth map.** New `[Debug] iShadowMapBlendedRef` (default 0 = as before: every blended draw stays out). With a value N (128 is a good start), a blended draw is drawn into the map, with the alpha of its own texture, when the game drew it with alpha test "greater" and a reference of N or more, and the depth pass holds the texture (the game's own draw of the same geometry was seen). The others stay out.
+- Why: measured in the 0.6.56u logs and in SurrealEd. The chain-link texture (`7_00dc`, DXT5 128x128, cutout) and the branches' leaves (`23_0155`, DXT1 256x256) belong to materials set to blend `alpha`, so their draws are the `b` draws the rule "a blended draw lets the light through" keeps out. With the fence material changed to opaque (a test of the player's, in SurrealEd) the fence did go into the map, as a whole panel. The 99x167 draws (DXT1 128x128, 99 vertices like the grass model `23_0083`) were never blended and were always in the map.
+- Risk to look at in the test: smoke, light shafts and glass must not become panels in the map. The reference limit (128 and up) is what keeps the soft ones out, but the game's reference in the draws measured so far is 200 for all of them; if shafts or glass show in the map as panels, raise the value (up to 255) and send the F9 dump.
+- The F9 dump now lists up to 512 draws (it was 128, which cut a 178-draw frame short and left the fence out of the list), and a new fate letter `a` marks a blended draw let in with its alpha. With a reference set, a line per sampled frame in the log says how many were let in and why the others were not (no consumer, no texture held, no alpha test greater, no coordinate buffer).
+- Not changed: the default behaviour, the stability fix of 0.6.56u, the opaque fence test is not a fix (restore the material with SurrealEd's backup).
+
+## 0.6.56u (on top of 0.6.56t) - test build
+
+- **Fix: the shadow was unstable whenever the camera moved (regression of 0.6.56r).** Since 0.6.56r the fence pieces are recorded as the cone's mask draws would be, and they took part in choosing the world's pose and the camera of the frame. Each piece has an object space of its own, so no pose was common to them and the camera was almost never found: the 0.6.56q logs read 47 of 48 lookups with last frame's flashlight matrix, the 0.6.56r to 0.6.56t logs 0 to 12 of 40 to 80, the rest with the current pose against last frame's map (the camera moving 11 to 14 degrees a frame on average in the 0.6.56t log). The fence pieces now leave the world's pose, the camera and the cone's apex alone, as before 0.6.56r; they are still given to the map.
+- Not changed: the fence pieces still do not show in the corner map (see 0.6.56t), and the blended draws are still kept out.
+
+## 0.6.56t (on top of 0.6.56s) - test build
+
+- **Measurement only: the probe now counts the fence pieces that are on the screen.** In the 0.6.56s log the four pieces sampled per frame were mostly off the camera's screen (the fence has 137 pieces and the first four drawn are rarely the ones in view), so they said nothing about the visible mesh. In a sampled frame every cut-out draw is now read, and a `summary` line gives how many are on the camera's screen and how many of those are inside the flashlight's volume; the one-by-one lines are for pieces on the screen only.
+
+## 0.6.56s (on top of 0.6.56r) - test build
+
+- **Measurement only: where the fence lands in the flashlight's map.** In the 0.6.56r map view (corner, `iShadowMap=3`, AlphaCut=0) the bars and the grass are there but no piece of the mesh, although 137 draws of 99 vertices reach the map per frame. For eight draws of each sampled frame the log now has a `[probe]` line: how many vertices fall inside the flashlight's clip volume and the camera's, their depth against the far plane, and how far off the beam the draw's centre is. Nothing else changes.
+
+## 0.6.56r (on top of 0.6.56q) - test build
+
+- **Fence as a caster in levels with no cone mask.** The fence is a cut-out draw of a vertex shader with no spot block (proven in 0.6.51x) and has been given to the flashlight's depth map since 0.6.51y, but only with the pose of a cone mask draw. The 0.6.56q logs say "cone mask draws 0" in every frame and the "cut-out draws ... given to the depth map" line is never written (it needed a mask shader to be seen), so in this scene the fence cannot have been recorded at all (deduction from the code and the logs; the counter itself was not visible). Now, when there is no mask pose, the pose of the last spot draw seen for the flashlight's own camera (this frame or the one before) is used, in the same layout. The line "cut-out draws ... given to the depth map so far" is written at frames 305, 605, 905 whatever the level, with how many used a spot draw's pose and how many were left out for want of a pose.
+- Measured in the 0.6.56q logs, not changed: of 55 to 58 spot draws of a frame only 1 to 2 reach the map; 43 to 46 are left out because the game has blending on for them (cut-outs with alpha test among them: draws 15 and 50 of the F9 dump of frame 569), and 10 to 11 for another light. Whether "blending on" is the right test for "lets the light through" is open (light shafts and glass do not write depth; the cut-outs do).
+- Not done: the fence as a receiver, and the fog over the fence (in the `iVolumetric=2` capture the near bars are dark, so the fog follows depth there; the glow around them may be the bloom, to be tested with `iBloom=0` at the same spot).
+
+## 0.6.56q (on top of 0.6.56p) - test build
+
+- **Soft particles: why sprites are left alone, with the real states.** The 0.6.56o log has tens of thousands of big sprites left alone for other texture stages, for the depth test off and for stencil on, and the player sees the effect in third person and not in first. Which of them are the first-person ones is not known; the first six of each kind are now logged with every state that decides it (stage 0 and 1 operations and arguments, texture coordinate index and transform, depth, alpha test, stencil, fog, colour write). Only sprites at least `fSoftParticlesMinSize` long are logged.
+
+## 0.6.56p (on top of 0.6.56o) - test build
+
+- **Depth fog: the defaults are now the player's own values: visibility 8, falloff 1.5, base 0.5** (they were 60 and 3). The 0.6.56l and 0.6.56o logs both say `visibility 60, falloff 3`: the keys are commented in the `RiotFix.ini` of each zip, so copying that file over the player's replaced his 8 / 1.5 / 0.5 with the defaults, and a visibility of 60 (122880 game units) is farther than any room, so the fog ran in every frame (600 of 600 passes) and could not be seen. In `RiotFix.ini` and `RiotFix.PIH.ini` the two keys are active now.
+- Soft particles, from the 0.6.56o log (no failure in 317 thousand draws): 311 thousand sprites were softened, all of them added ones; left alone: those with other texture stages (40 thousand in one window), those with the depth test off (12 thousand) and, in the last window, 1946 with stencil on.
+- The flashlight's per-pixel module is back (0.6.56n): `flashlight draws with the pixel shader: 34133`.
+
+## 0.6.56o (on top of 0.6.56n) - test build
+
+- **Depth fog: a count every 600 passes of why a frame had none** (no depth texture, no projection seen at all, projections but none with 20 draws, another render target), with the passes done in the window. The 0.6.56l log showed passes from frame 467 to 1067 and then a frame with no projection at the pass; one sample cannot say how often or where. This says it, so the player's "it did not load" can be matched to the frames where the pass did not run.
+
+## 0.6.56n (on top of 0.6.56m) - test build
+
+- **Fix of a regression of 0.6.56l: the flashlight's per-pixel module was turned off.** The 0.6.56l log says `[device] no room for another set of callbacks` and `[pixellight] the device could not be watched`: RiotDevice had 6 slots for modules, soft particles took the last one and RiotPixelLight (the flashlight's per-pixel light) got none. 12 slots now.
+- Soft particles: draws without a depth test (ZENABLE 0) are no longer lumped with the others: they are counted on their own in the log line (`with the depth test off`). The census of the 0.6.56l log has such sprite groups (added, z 0) in the last window, in far fewer frames than the ones with the test on; whether those are the first-person frames is a deduction still to confirm. The line is written every 600 frames (8 lines) instead of 4 times in 20000.
+- The depth message says `for the depth effects (fog, soft particles)`.
+
+## 0.6.56m (on top of 0.6.56l) - test build
+
+- **Soft particles: the camera is the commonest projection of the previous frame, not the last one written.** In the first-person screenshots the smoke had the hard edges of its quads (no fade), while in third person it was soft. Hypothesis, REFUTED by the 0.6.56l log: the weapons' projection has the same A 1, B -32 as the scene (only sx and sy differ), so the camera was never the problem; the change stays (it is harmless) but explains nothing. The log writes `[softparticles] camera of the frame: A ..., B ...` when it changes (first 12 times); if first person still shows hard edges, that line says which camera was taken.
+
+## 0.6.56l (on top of 0.6.56k) - test build
+
+- **Soft particles (new, off by default).** `[Particles] iSoftParticles=1` fades the game's big sprites (smoke, steam, splashes) where the scene touches them, so the hard line against walls and floor goes. The sprite format came from the 0.6.56k dump (pretransformed, 32 bytes a vertex, depth in z); the game's vertex processing is untouched and only a pixel shader replaces the fixed stages. `=2` paints the sprites green (nothing changes) or red (fully faded) to prove the depth is read in the right place. `fSoftParticlesRange` and `fSoftParticlesMinSize` tune it. Sparks are left alone. Hypothesis to confirm: the INTZ texture can be sampled while it is also the bound depth buffer (z write is off for these draws); after three failed draws the module turns itself off.
+- **Depth fog: the log now says why a frame had no camera** (projections seen and the draws of the commonest one), to find out why cutscenes have no fog.
+
+## 0.6.56k (on top of 0.6.56j) - test build
+
+- **Depth fog: the game's own colour, per scene, black included.** With `sVolumetricColour` empty, 0.6.56j took the commonest colour the game *set* during the frame with black left out, which gave 808080 in the dark rooms (the user's report: there the game's world is black, "breu", and the sky outdoors is purple, so one fixed colour for the whole game does not fit; 242028 on the fence matches the sky). Now the colour is the one most of the frame's **opaque, fogged triangles were drawn with**: the fog colour, FOGENABLE and ALPHABLENDENABLE are followed through SetRenderState and the four draw calls are counted by triangles (RiotFix's own shadow draws left out). Black counts; a frame with no opaque fogged triangle at all gives black.
+- The log writes `[volumefog] the game's fog colour is now RRGGBB (was ...): opaque fogged triangles of this frame so far (N): colour x triangles ...` the first time and whenever the choice changes (up to 40 lines). **Not proven**: that the world's draws really carry the game's fog colour, nor that FOGENABLE is on for them; the log lists the numbers either way.
+- `sVolumetricColour` is still a fixed colour for the whole game.
+
+## 0.6.56j (on top of 0.6.56i) - test build
+
+- **Correction: the camera of 0.6.54c was RiotFix's own.** The `A 1.01695, B -416.5, near 409.6, far 24576` that `[depth]` reported since 0.6.54c is the flashlight shadow camera that `RiotFlashlightShadow.c` makes itself (line 727: `Far = 24576`, `Near = Far / 60`, `A = Far / (Far - Near)`), written to c0..c3 while its own draws are made. `RiotDepth.c` did not skip those (the fog's code did), so it measured RiotFix instead of the game. The game's own camera is the one the fog found from the start: `A 1, B -32` (z = w - 32: a near plane of 32 and no far plane; 60 draws of the frame, 57 agreeing on the up direction). All the 0.6.56a to 0.6.56i "wrong camera" work came from that mistake: the picture of 0.6.56f (white over the scene, black sky and weapon) was already the fog with the right camera, only too thick.
+- Undone: the exclusion of A = 1 groups, the limit of 4 slots for them and the division of B by the scale (the log had B = -32 for the draws of the camera whatever their scale). `RiotDepth.c` now skips RiotFix's own draws and no longer skips A = 1, and writes `far 0` for a camera without a far plane.
+- The default `fVolumetricVisibility` goes from 20 to 60 (in the editor's units: 2048 of the game's; the game's own fog ends at 45, i.e. 92160). With 20 the fog hid 63 per cent of what is 40960 units away, and the level's distances are that and more, so the picture was white. The number is a first try: it has to be set with `iVolumetric=2` in the game.
+
+## 0.6.56i (on top of 0.6.56h) - test build
+
+- **Depth fog: why the real camera never came.** The 0.6.56h table (`projection n of 24`) shows all 24 groups with A = 1, sx 1.1282, sy 2.3322 and a different B/scale for almost every one (-27 to -39, 1 to 4 draws each; the biggest, 60 draws, is -32): 100260 of the 140710 matrix writes. They filled the table before any A = 1.01695 matrix (the one `[depth]` measures, B -416.5) arrived, so none was ever counted. Groups with A = 1 are now limited to 4 slots (`MostOnes`), the rest of the table is for the other projections; the A = 1 ones still count as the last choice. What those A = 1 matrices are is not known (they are not the scene's camera: the depth buffer follows A = 1.01695).
+
+## 0.6.56h (on top of 0.6.56g) - test build
+
+- **Depth fog: the camera was still A 1, B -32 in 0.6.56g** (log `pass 1 ... A 1, B -32`), although A = 1 projections are now only a last choice: no other projection reached 20 draws. The likely reason is that B grows with the object's scale (0.6.54c: a B x 4 matrix was the same camera with scale 4), so the draws of one camera were split into many groups, each small, and the 12 slots filled up. Now B is divided by the matrix's scale (`|row 3|`) before the groups are made, the table has 24 slots, and the log lists every projection group of the frame (`[volumefog]   projection n of m: A, B/scale, sx, sy, draws`) after `pass 1` and `pass 600`, so that a wrong choice can be read from the numbers.
+
+## 0.6.56g (on top of 0.6.56f) - test build
+
+- **Depth fog works as a pass** (0.6.56f log: `shader fog made`, `shader view made`, `pass 1`; the screenshot with `iVolumetric=2` shows the fog as white over the whole picture, the sky and the weapon black). The shaders were refused only for the `mad` swizzle (fixed in 0.6.56f).
+- **But the white is too much, because the wrong camera was chosen**: the pass logged `A 1, B -32, near 32` (z = w - 32), the commonest matrix of the frame (103034 of 139953 writes), while `[depth]` measures the depth buffer's own `A 1.01695, B -416.544` (near 409.6, far 24576). With A = 1 the depth of far pixels comes out huge. `WorkOutCamera` now ignores projections with A = 1 unless no other one has 20 draws (a level whose far plane is infinite, as in the earlier level 1a measurement). The log's `[volumefog] pass 1` line should now show A 1.01695, B about -416.5.
+- Other projections seen in that log: B -578.5 (same A), probably the weapon's or another FOV; not used.
+
+## 0.6.56f (on top of 0.6.56e) - test build
+
+- **Depth fog: the refused instruction is found.** The 0.6.56e scan names it: instruction 10 of the shader, `mad r3.xy, t0.xy, r9, r9.zwzw`. The probes agree: `mad` reading t0 and plain temporaries with a `.zwzw` swizzle is refused, `cmp` with temporaries is accepted. Direct3D takes here only the swizzles the game's own shaders use (the identity or one component repeated), so the mad is now one lane at a time (`mad r3.x, t0.x, r9.x, r9.z` and `mad r3.y, t0.y, r9.y, r9.w`). The rest of the shader only uses those two kinds of swizzle already. The scan and probes stay in as a diagnosis.
+
+## 0.6.56e (on top of 0.6.56d) - test build
+
+- **Depth fog: still refused in 0.6.56d** (log: `shader fog refused (0x8876086C)`), so the two suspects of 0.6.56c (an instruction with two constants, `sub`) were not the whole story. Instead of another guess the build now finds the instruction itself: on a refusal it makes the shader again with only its first N instructions plus `mov oC0, r0`, N growing, and logs the first N that Direct3D refuses (`[volumefog] fog: the shader up to instruction N (opcode ..., words ...) is refused`). Two more probes (`mad` with t0 and a temporary, `cmp` with temporaries only) tell whether those two are refused for their constants or for themselves. The `mad` of the shaders now reads `t0.xy` (the declared part) instead of all of t0.
+- The 0.6.56d log was taken with `iLogDraws=3` but away from the smoke clouds (`tinted so far: 0`), so there are no `[sprite]` lines yet.
+
+## 0.6.56d (on top of 0.6.56c) - test build
+
+- **Depth fog: the shader problem is found.** The 0.6.56c probes (log) say Direct3D accepts `exp`, `rsq`, `pow`, `lrp`, `dp3`, `rcp`, a negated source and two samplers, and refuses `sub` (ps_2_0 has no such instruction: it is an add with a negated source), `mad r.xy, t0, c1, c1.zwzw` and `cmp` with two different constants: an instruction may read only one constant (one swizzle of it). `VolumeFog.psh` and `VolumeFogView.psh` go back to the 0.6.56a maths with c1 and c3 first copied to temporaries (`mov r9, c1`, `mov r11, c3`) and `add` with a negated source where 0.6.56c had `sub`; the `pow` and old versions are gone, c5 is again (log2 e, 0, 0, 0). The probes stay as a diagnosis if it is refused again.
+
+## 0.6.56c (on top of 0.6.56b) - test build
+
+- **Depth fog: Direct3D refused the shaders** (0.6.56b logs: `[volumefog] the pass failed at making the shaders (0x8876086C)`, three times, then off). The cause is not known from the code, so the shaders were rewritten without the instructions that had not been used before (`exp`, `rsq`, source negation, `lrp`): `pow` for the power of two and the square root, `sub`, and `cmp` without a negated source (`VolumeFog.psh`, `VolumeFogView.psh`; c5 is now (log2 e, 0, 0.5, 2)). The old versions stay as `VolumeFogExp.psh` and `VolumeFogViewExp.psh` and are tried if the new ones are refused too.
+- If both are refused, the log lists one probe per kind of instruction (`[volumefog] probe exp: ok/REFUSED ...`, new `Probe*.psh`), once, so the next build knows which one is the problem instead of guessing.
+
+## 0.6.56b (on top of 0.6.56a) - test build
+
+- Confirmed by the screenshots of 0.6.55c with `iLogDraws=2`: the red (added) sprites are the sparks that fall from a lamp, the glow and the specks of a bullet hit on a wall, the splashes at the feet in water and the big clouds of smoke at the start of the game; the green (blended) ones are the chips and debris of a hit. The fire of the machine is not among them: it is a model (`3_0319`, three materials), so a mesh draw.
+- **`iLogDraws=3`** writes the first ten sprites to the log whole, with nothing tinted: the vertex declaration (or the FVF), the four vertices (so that it shows whether they are in the world or already on the screen, since the game sets a vertex shader for them), the shaders, the texture stages, the fog, alpha test and blend states, and c0..c3 and c50. It is what the soft particles' redraw has to copy, and the numbers are not guessed.
+
+## 0.6.56a (on top of 0.6.55c) - test build
+
+- **Depth fog (`[Fog] iVolumetric=1`, The Suffering only, new `Source/RiotVolumeFog.c`).** A fog of our own, per pixel, thicker low and far, mixed in over the finished scene at the call that draws the bloom (before it, so the bloom sees the fog; the interface is not drawn yet there). It reads the scene's depth as an INTZ texture (`RiotDepthRequire` in `RiotDepth.c`: the swap now also happens for it, without the box of `iDepthTest`) and the game's fog is not touched. `iVolumetric=2` shows only how much fog there is (white = all of it), to tune the numbers. New keys `fVolumetricVisibility` (20), `fVolumetricFalloff` (3), `fVolumetricBase` (0.5) and `sVolumetricColour` (empty = the game's fog colour), in the editor's distance units (2048 of the game's), commented out in the files.
+- How it works: the depth of a pixel is `w = B / (d - A)` with A and B from the matrix the game writes to c0..c3 for each draw (A = 1.01695 measured in 0.6.54c); the view ray comes from the lengths of the matrix's first two rows over the length of its fourth (sx, sy); the height from the world's up in view space, taken from the commonest direction of the draws' y axes in the frame. The optical depth is distance x density x 2^(-falloff x height of the middle of the ray over the base): a one-step approximation of the integral, not the integral. The ps_2_0 shaders are `Tools/Shaders/VolumeFog.psh` and `VolumeFogView.psh` (the assembler learned `exp` and `log`).
+- Not proven yet: that the INTZ texture is read in its x component, that the depth is complete at the bloom's call, that the commonest y axis is the world's up, and what the numbers should be (there is no world height, so the layer is relative to the eye). The log has `[volumefog] pass 1 ...` with what it worked out (A, B, near, far, sx, sy, up and how many draws agreed).
+- `RiotBloom.c`: a new `RiotBloomScenePass` runs a function at the bloom's call, before the bloom, whatever `iBloom` is.
+
+## 0.6.55c (on top of 0.6.55b) - test build
+
+- What the log of 0.6.55b showed: the game's scene lives in two targets of 1920 x 1080 (format 21) that it uses on alternate frames (the same counts in both, 300 frames each; the doubled groups were this, not RiotFix's own draws), and the back buffer (format 22) gets the 2D at the end. The HUD and text are blended fans on the back buffer, whose count per frame does not change. Sprites that the game transforms itself (FVF 0x1C4, stride 32, 2 triangles in a fan) are drawn into the scene targets with the depth test on and the depth write off, added (SRCALPHA x ONE) and blended (SRCALPHA x INVSRCALPHA), and the added ones appear in only 78 of 600 frames in the room with the electric arc: the candidates for the particles.
+- `iLogDraws=2` tints those candidates (added red, blended green) so a screenshot can confirm it. Nothing else changes.
+
+## 0.6.55b (on top of 0.6.55a) - test build
+
+- `iLogDraws` told apart less than it should: the log of 0.6.55a had the same groups twice (the game's scene and RiotFix's own flashlight shadow draws), and the render targets were only numbers. The census now leaves RiotFix's own shadow-map draws out, writes each target's size and format, and groups by the vertex format and the stride too (a particle quad and a letter of the HUD's text are both a blended DrawPrimitiveUP fan of two triangles, and only the stride and the target tell them apart).
+- What the log of 0.6.55a showed: the game's sprites are `DrawPrimitiveUP` triangle fans of 2 primitives, blended SRCALPHA x INVSRCALPHA (alpha) or SRCALPHA x ONE (additive), and the second kind has the depth test off in the states the game set; the count of the others per frame is constant (28 and 3 per frame), so they are fixed things (the HUD and text), while 40 to 50 a frame on one target change with the scene.
+
+## 0.6.55a (on top of 0.6.54c) - test build
+
+- **Closes the depth foundation (0.6.54):** the log of 0.6.54c showed the shadows' depth buffer made again, the INTZ swap steady, and the camera's planes: near 409.6 and far 24576 (A = 1.01695 in z = A w + B; the 1638.4 / 98304 lines are the same camera in a matrix with a scale of 4).
+- **New measurement, `[Debug] iLogDraws=1`:** groups every draw by how it is made and writes the groups every 600 frames (blended ones first, with their position among the frame's draws), to find the game's particles for the soft particles and to see where the 2D draws of the HUD begin. It changes nothing.
+
+## 0.6.54c (on top of 0.6.54b) - test build
+
+- **Fix, found in the log of 0.6.54b:** with `iDepthTest=1` the shadows' own 2048 x 2048 depth buffer could not be made (`CreateDepthStencilSurface failed 0x8876086c`), because it was made in the format of the current depth buffer, which is INTZ then, and INTZ is not a format a depth surface can have. It is a D24S8 now when the current format is not a plain one.
+- **Measurement:** `[Debug] iLogDepth=1` also writes the camera's near and far planes, worked out from the matrix the game writes to c0..c3 (its third and fourth rows), and how many of those writes fitted. The box of `iDepthTest` shows (depth - 0.95) x 16, since the depth at the end of the frame is very close to 1.
+- What the log of 0.6.54b showed, with the test on (RTX 3070 Ti, 1920 x 1080): the swap works, the depth surface at Present is the INTZ texture, and the box shows the scene's depth (the character and the lamp faintly, the HUD dark).
+
+## 0.6.54b (on top of 0.6.54a) - test build
+
+- **Depth buffer as a texture, `[Debug] iDepthTest=1` (both games):** what the log of 0.6.54a allowed (an RTX 3070 Ti makes INTZ, goes with the scene's render targets, and the game keeps one automatic D24S8 depth surface of 1920 x 1080). The game's depth buffer is replaced, after the device is made and after each Reset, by an INTZ texture of the same size, and a box in the top right corner shows it (dark near, white far). The picture must stay as it was, the lamps' halo (the bloom's mask is in the stencil) included. With the anti-aliasing on it does nothing. Off, nothing changes.
+
+## 0.6.54a - test build, measurement
+
+- **Depth buffer measurement, `[Debug] iLogDepth=1` (both games):** the first step to the effects that need the scene's depth as a texture (volumetric fog, soft particles, ambient occlusion, the water's refraction). It writes to the log, before the game makes its device, which depth texture formats the adapter makes (INTZ, DF24, DF16, RAWZ, D16, D24X8, D24S8, D24FS8), whether each goes with the render targets the scene uses (A8R8G8B8 and X8R8G8B8), and the depth buffer the game asks for; and, from Present, the depth surface that is set (size, format, address) a few frames in and each time it changes. Nothing changes in the game.
+
+## 0.6.53 - Bloom
+
+The release of the test builds 0.6.53a to 0.6.53e (their entries are below, as they were written). What it adds, for a player (The Suffering only):
+
+- **`iBloom` controls the lamps' halo.** 0 = no bloom, 1 = the game's own (the default, nothing changes), 2 = a soft veil over the whole scene (not a bloom; use it with `fBloomIntensity` 0.1 to 0.25), 3 = a bloom of RiotFix's own. `fBloomIntensity` turns the game's own down (0.0 to 1.0) or, in mode 3, sets the gain (0.0 to 4.0).
+- **A bloom of our own (`iBloom=3`):** the halo is round on a wide screen (the game's is drawn in a 256 x 256 square), only what is brighter than `fBloomThreshold` (0.25) and, with `iBloomMask=1`, only what the game marks as lit (lamps, lenses) blooms, blurred over `iBloomLevels` (3) sizes. Tried in play in the lit corridor: the halo of the hanging bulb and of the wall lamp, the rest of the picture unchanged. If anything fails three frames in a row the game's own bloom comes back and the log says why. Other places of the game have not been looked at yet, which is why the default stays 1.
+- **Launcher:** the bloom mode ("Bloom", with "Enhanced" for mode 3), intensity, threshold, levels and mask are in the list; the two flashlight shadow entries no longer share a label ("Flashlight Cast Dynamic Shadows" and, in Ties That Bind, "Flashlight Shadow on the World").
+- **Measurement kept for later:** `[Debug] iLogBloom` (what the device and the bloom's targets hold) and the `Bloom: settings read from the .ini` line, always in the log. Docs/Graphics.md has how the game picks what glows and its bloom recipe.
+
+## 0.6.53e (on top of 0.6.53d) - test build
+
+- **A bloom of our own, `iBloom=3`:** the scene is reduced to the shape of the screen (not the game's 256 x 256 square, so the halo is round on a wide screen), only what is brighter than `fBloomThreshold` is kept (and, with `iBloomMask=1`, only what the game's mask of lit objects picks), blurred over `iBloomLevels` sizes with a Gaussian and added back with `fBloomIntensity` (0.0 to 4.0 in this mode). The game's own bloom is not drawn in this mode; modes 0, 1 and 2 are as before, to compare. If anything fails three frames in a row, the game's own bloom comes back and the log says why. The default stays `iBloom=1`.
+- **Launcher:** mode 3, `fBloomThreshold`, `iBloomLevels` and `iBloomMask` are in the list.
+- **Docs/Graphics.md:** how the game picks what glows (stencil, descriptor bits, material flag 0x4), the engine's bloom recipe and the measurements.
+
+## 0.6.53d (on top of 0.6.53c) - test build
+
+- **Measurement:** the log now always has one `Bloom: settings read from the .ini` line with `iBloom`, `fBloomIntensity` and `iLogBloom` as the game run read them (`missing` when the key is not in the file). Before, with the game's own bloom and `iLogBloom=0` the bloom module wrote nothing, so a log could not tell "the key was 0" from "the key was never read". Nothing changes in the game.
+
+## 0.6.53c (on top of 0.6.53b) - test build
+
+- **Mode 2 of `iBloom` is renamed: it is a soft veil over the whole scene, not a bloom.** Tried in play (The Suffering): with `fBloomIntensity` 0.75 the picture and the menus wash out; with 0.25 and 0.1 the scene gets a soft warm veil and the lamps get no halo of their own, because the game's blur has no brightness cut. The launcher, the ini and the log say so ("a soft veil over the whole scene", use 0.1 to 0.25). Nothing else changed in what the setting does. Mode 1 (the game's own) with 0.25, 0.5 and 0.75 climbs steadily: the halo almost goes, is soft, is clearly there.
+- **Measurement:** `[Debug] iLogBloom=1` now also writes once the render target, the back buffer and the viewport at the first bloom draw, and the size and format of the bloom's three targets after it. It is what a bloom of our own (a bright-pass, a blur, an add) needs to know first. The targets are read through a pointer found in Ghidra and not yet run, so a line may say "no Direct3D texture"; that is an answer too.
+
+## 0.6.53b (on top of 0.6.53a) - test build
+
+- **Renamed: Glow is now Bloom**, so that what is added to it next has one name. `iGlow` is `iBloom`, `fGlowIntensity` is `fBloomIntensity` and `[Debug] iLogGlow` is `iLogBloom`; the launcher says "Bloom" and "Bloom Intensity"; the log lines read "Bloom: ..." and "[bloom] ...". The module is `Source/RiotBloom.c` (and `.h`; the two `RiotGlow` files of 0.6.53a are gone, and the build scripts list the new one). The old names are not read any more: 0.6.53a was a test build, so a line `iGlow=...` in your `RiotFix.ini` has to become `iBloom=...`. What the settings do has not changed.
+
+## 0.6.53a - test build
+
+- **The game's glow can be switched off, widened to the whole scene or turned down (The Suffering, test).** The lamps' halo is not a bloom on the whole picture: the game blurs the scene into three small textures and adds the result back, and a mask that its lit objects draw decides what glows. Two new settings in `[AdvancedVideo]`: `iGlow` (0 = no glow, 1 = the game's own, the default, 2 = the glow on the whole scene, which the game has as a mode of its own and which is far too strong alone) and `fGlowIntensity` (0.0 to 1.0, the game's own is 1.0; with `iGlow=2` try 0.25 for a soft bloom over everything). Both are in the launcher. With the defaults nothing is installed and the game is unchanged. Only the one call that draws the glow is redirected; the game's own values are put back after each draw.
+- **Measurement:** `[Debug] iLogGlow=1` writes the fields of the glow object (its colour and flags) at the first draw and each time they change, to see whether the game turns the glow up or down in some scene.
+- **What was measured (Cheat Engine in play, Ghidra), in Docs/Graphics.md:** the entry 0x39 of the game's debug table is a mode (0 off, 1 masked, 2 whole scene, 3 as 1), not a scale; the colour at 0x5BA0A4 (0xFFFFFFFF) is the intensity (0xFF808080 gave a much smaller halo); the glow's three targets are 256 x 256 whatever the screen. To confirm in play: `iGlow=0` removes the halos; `fGlowIntensity=0.5` halves them; `iGlow=2` with `fGlowIntensity=0.25` shows a soft glow over the whole picture (not yet seen: whether that looks good or only washes the picture out).
+
+## 0.6.52 - hotfix
+
+The release of the test builds 0.6.52a to 0.6.52i (their entries are below, as they were written). What it fixes, for a player:
+
+- **Soft shadows (`iSoftShadowsStrength` 2): no more streak from the Shiv's shadow.** The blur no longer touches the outermost texels of the shadow texture, so the silhouette cannot be pulled onto the edge and repeated as a line across the floor (0.6.52d).
+- **Weapon row with `iWidescreen=0`:** the 3D icons sit inside their boxes again on a screen wider than 4:3 (0.6.52d, 0.6.52e).
+- **Controller: the d-pad moves inside the weapon screen of The Suffering** (Up, Down, Left, Right), like the arrow keys (0.6.52h). Confirmed in play.
+- **Measurement kept for later:** `[Debug] iShadowDumpKey` and the press counter in `[Debug] iLogActions` (nothing changes in the game with them off).
+
+## 0.6.52i (on top of 0.6.52h) - test build
+
+- Clean-up only: the d-pad mirror of the second table is gone from The Suffering (it did nothing, see the 0.6.52f note). The weapon screen's d-pad (0.6.52h) was confirmed in play.
+
+## 0.6.52h (on top of 0.6.52g) - test build
+
+- **Controller: Up and Down in the weapon screen of The Suffering (test).** The keyboard's arrows move inside that screen through four actions of their own, 0x420 (Up), 0x421 (Down), 0x422 (Left) and 0x423 (Right), which the 0.6.52g log showed being counted one by one when the arrows were pressed. The pad had no row for any of them: only the d-pad's weapon and thrown-weapon cycling reached the game. The d-pad is bound to the four now, beside the arrows. The left stick is not (the stick walks the player while the screen is open), and neither are the right stick and the mouse axes the same actions answer to.
+
+## 0.6.52g (on top of 0.6.52f) - test build, measurement
+
+- **Measurement, nothing changes in the game:** `[Debug] iLogActions` now also watches the manager's press counter (The Suffering, vtable `+0xAC`, `0x40D380`), the query the screens read their buttons through (the menu loop over the actions `0x3E9` to `0x403`, the weapon cycling `0x43F` to `0x442`). Until now only the value query was seen, which is why the d-pad in the weapon/inventory screen could not be traced. The log lines read "counted by the screens" and "counted". The 0.6.52f second-table mirror had no effect in play; its deduction is withdrawn in the code's comment.
+
+## 0.6.52f (on top of 0.6.52e) - test build
+
+- **Withdrawn in 0.6.52h:** the d-pad mirror beside the second table's arrow records (0x007 to 0x00A) in The Suffering had no effect in play. The weapon screen does not read those actions; the real ones are 0x420 to 0x423 (see 0.6.52h). The second-table mirror is Ties That Bind's again.
+
+## 0.6.52e (on top of 0.6.52d) - test build
+
+- **Weapon row with `iWidescreen=0` (test).** On a screen wider than 4:3 the 3D icons of the weapons came out below and to the right of their boxes (seen in play with `iWidescreen=0`, 1920x1080). The correction that places them with the camera's real angles (`iFixInventoryIcons`) was installed only with the widescreen on; it is now also installed with it off, and only on a screen wider than 4:3 (on a 4:3 screen the game's own placement is left alone). Measured in that log: the camera's horizontal angle is the 4:3 one (67.23 deg for the game's 53 deg), so the game's placement does not fit the wider screen. That the same formulas place the icons right with the game's own field of view is deduced, not yet seen in play.
+
+## 0.6.52d (on top of 0.6.52c) - test build
+
+- **Soft shadows: a streak on the floor, from the Shiv's tip (test).** In some poses the shadow's silhouette comes within a texel of the edge of the shadow texture (the blade). The game's own texture keeps its edge texels empty, but the blur spread the silhouette over them (measured with `iShadowDumpKey`: edge column 0 in the game's texture, up to 53 of 126 after the blur), and a lookup beyond the edge repeats them in a long line (deduced, not measured: the receivers' address mode is not known). The blur's last pass now leaves the two outermost texels as the game made them. To confirm in play: the line from the Shiv's tip with `fSoftShadows=2` must be gone.
+
 ## 0.6.52c (on top of 0.6.52b) - test build, launcher
 
 This adds the launcher and puts the ini's comments in order for it. The only change in the game's code is a default: `iEngineReverbBoost` is 1000 now (2500 before), in the code and in the three inis. The version number moved only because the package did.
 
+- **Measurement, nothing changes in the picture:** `[Debug] iShadowDumpKey` (a virtual-key code, 123 = F12). Each press writes the next 8 shadow passes twice, as the game left them (`RiotFix.Shadow.Kpp.nn.game.tga`) and after the soft-shadow blur (`...blur.tga`), to tell a shadow defect that depends on the camera apart: already in the game's texture, or made by the blur.
 - **The Suffering always has `stonecorridor`** as its reverb: `[Audio] sReverb` is not read for it (a different value in the file is ignored, and the log says so), and the launcher does not show the setting for The Suffering. Ties That Bind keeps the ini's value (`off` as shipped).
 - **Launcher, Video tab:** when Resolution and Windowed are not there, the tab says why (Ties That Bind, or the game has no saved settings yet). The boxes are now made after the tabs, so they are above them.
 - **Launcher: suggestions for numbers.** `iMaxFrameRate` is a closed list (30, 45, 60 recommended, 90, 120) and so is `iSoftShadowsSamples` (the odd numbers 3 to 15). The field of view (`fTPFOV`, `fFPFOV`: 0 recommended, and the angles the games use on a 4:3 screen), `fDocumentsScale`, `fDocumentsZoom`, `fSoftShadows`, `fShadowRenderDistance`, `fLODRenderDistance`, `fCullingRenderDistance`, `fSaturation`, `fContrast`, `fInterfaceScale`, `fFontThickness`, `iDeadZone` and `fLookSpeed` are lists of suggestions: the value in the file is shown as its own entry when it is none of them, and "Other value..." turns the row into a box for any number. The values and what each one is are in `Launcher/LauncherOptions.c`. Numbers are matched as numbers (2 is 2.0). A closed list still shows a box for a value it does not have (an `iMaxFrameRate=0`, say).

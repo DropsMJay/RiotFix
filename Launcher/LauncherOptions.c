@@ -14,7 +14,7 @@
 static const char *const Switches[] = {
     "iSkipIntro", "iShowVersion", "iBorderless", "iConfineCursorToScreen", "iHideCursor", "iIdleWhenInactive",
     "iWidescreen", "iOriginalHUDPos", "iOriginalCutsceneFraming", "iCinematicBlackBars",
-    "iFlashlightPerPixel", "iFlashlightDynamicShadow", "iFlashlightCone", "iLightsPerPixel", "iObjectsReceiveShadows",
+    "iAnisotropicGenerateMips", "iReflectionSquareTexture", "iFlashlightPerPixel", "iFlashlightDynamicShadow", "iFlashlightCone", "iPerPixelLightning", "iObjectsReceiveShadows",
     "iRenderAllPortals", "iBlackAndWhite", "iColourGrading", "iConsoleRange",
     "iFontOutline", "iOutlineShadow", "iOutlineAll",
     "iFixVoiceEndDelay", "iFixSoundTailHold", "iEngineReverbThroughEax", "iReverbShortSounds",
@@ -22,7 +22,7 @@ static const char *const Switches[] = {
     "iRumble", "iAnalogWalk", "iAimAssist", "iEnable", "iControllerIcons", "iInvertLookX", "iInvertLookY",
     "iCrashLog", "iTrace", "iLightDump", "iPixelDump", "iPixelShaderTest", "iSpotRewriteTest", "iShadowProbe",
     "iDrawSurvey", "iDrawSkip", "iFullCrashDump", "iLogAudio", "iLogAllSounds", "iLogTime", "iLogStatus",
-    "iLogActions", "iLogFiles", "iLogFog", "iLogVertexShaders", "iFogOff", "iWatchSize", "iLogAxes", "iDumpChunks",
+    "iLogActions", "iLogFiles", "iLogFog", "iLogBloom", "iLogDepth", "iDepthTest", "iLogDraws", "iBloomMask", "iLogVertexShaders", "iFogOff", "iWatchSize", "iLogAxes", "iDumpChunks", "iAmbientOcclusionView",
 };
 
 /* ---- Lists ---- */
@@ -44,8 +44,22 @@ static const OptionChoice ReverbEnvironments[] = {
     { "sewerpipe", NULL }, { "alley", NULL }, { "forest", NULL }, { "city", NULL }, { "underwater", NULL },
 };
 static const OptionChoice VSyncModes[] = {
-    { "game", "game - the game's own choice" }, { "on", "on - every frame waits for the screen" }, { "off", "off - frames shown as soon as drawn (tearing)" },
+    { "game", "game - Default" }, { "on", "on - every frame waits for the screen" }, { "off", "off - frames shown as soon as drawn (tearing)" },
 };
+static const OptionChoice BloomModes[] = {
+    { "0", "0 - no bloom" }, { "1", "1 - the game's own (lit objects only)" }, { "3", "3 - Enhanced" },
+};
+static const OptionChoice BloomThreshold[] = { { "0.0", NULL }, { "0.1", NULL }, { "0.25", "0.25 - On" }, { "0.4", NULL }, { "0.5", NULL }, { "0.75", NULL } };
+static const OptionChoice BloomLevels[] = { { "1", NULL }, { "2", NULL }, { "3", "3 - On" }, { "4", NULL } };
+static const OptionChoice VolumeFogModes[] = { { "0", "0 - off" }, { "1", "1 - on" }, { "2", "2 - shows only the fog (to tune it)" } };
+static const OptionChoice AnisotropicModes[] = { { "0", "0 - the game's own" }, { "2", NULL }, { "4", NULL }, { "8", NULL }, { "16", "16 (recommended)" } };
+static const OptionChoice SoftParticleModes[] = { { "0", "0 - off" }, { "1", "1 - on" }, { "2", "2 - shows only where they fade (to tune it)" } };
+static const OptionChoice LightShare[] = { { "0", "0 - off" }, { "0.5", NULL }, { "1.0", "1.0 - On" }, { "2.0", NULL }, { "4.0", NULL } };
+static const OptionChoice LightIntensity[] = { { "0", "0 - off" }, { "0.5", NULL }, { "1.0", "1.0 - on" }, { "2.0", NULL }, { "3.0", NULL } };
+static const OptionChoice OcclusionRadius[] = { { "0.25", NULL }, { "0.5", "0.5 - On" }, { "1.0", NULL }, { "2.0", NULL } };
+static const OptionChoice OcclusionResolution[] = { { "1", "1 - full size" }, { "2", "2 - half size (On)" }, { "4", "4 - quarter size" } };
+static const OptionChoice OcclusionBias[] = { { "0", "0 - none" }, { "0.08", NULL }, { "0.15", "0.15 - On" }, { "0.25", NULL }, { "0.4", NULL } };
+static const OptionChoice OcclusionSmoothing[] = { { "1", "1 - light" }, { "2", "2 - On" }, { "3", NULL }, { "4", NULL } };
 static const OptionChoice FogType[] = { { "planar", "planar - the game's own: depth in front of the camera" }, { "radial", "radial - distance from the camera" } };
 static const OptionChoice ReverbSounds[] = { { "3d", NULL }, { "all", NULL } };
 static const OptionChoice ButtonNames[] = {
@@ -67,20 +81,25 @@ static const OptionChoice LayoutsTTB[] = {
 static const OptionChoice FrameRates[] = { { "30", NULL }, { "45", NULL }, { "60", "60 - recommended" }, { "90", NULL }, { "120", NULL } };
 static const OptionChoice SoftShadowSamples[] = { { "3", NULL }, { "5", NULL }, { "7", NULL }, { "9", NULL }, { "11", NULL }, { "13", NULL }, { "15", NULL } };
 
+/* Horizontal degrees. The values marked for 16:9 and 21:9 keep the height of the picture the game shows on a 4:3 screen (tan(half angle) grows with the width), so nothing is cut at the top and bottom:
+ * The Suffering 67 -> 83 and 100, Ties That Bind third person 69 -> 85 and 102, Ties That Bind first person 79 -> 96 and 111 (21:9 taken as 2560 x 1080). 0 does this by itself. */
 static const OptionChoice FieldOfView[] = {
-    { "0", "0 - the game's own, widened to your screen (recommended)" }, { "60", NULL }, { "67", "67 - The Suffering on a 4:3 screen" },
+    { "0", "0 - Default: the game's own, widened to your screen (recommended)" }, { "60", NULL }, { "67", "67 - The Suffering on a 4:3 screen" },
     { "69", "69 - Ties That Bind, third person, on a 4:3 screen" }, { "75", NULL }, { "79", "79 - Ties That Bind, first person, on a 4:3 screen" },
-    { "85", NULL }, { "90", NULL }, { "95", NULL }, { "100", NULL }, { "110", NULL }, { "120", NULL },
+    { "83", "83 - The Suffering, ideal for 16:9" }, { "85", "85 - Ties That Bind, third person, ideal for 16:9" }, { "90", NULL },
+    { "96", "96 - Ties That Bind, first person, ideal for 16:9" }, { "100", "100 - The Suffering, ideal for 21:9" },
+    { "102", "102 - Ties That Bind, third person, ideal for 21:9" }, { "111", "111 - Ties That Bind, first person, ideal for 21:9" }, { "120", NULL },
 };
-static const OptionChoice DocumentScale[] = { { "0", "0 - the game's own size" }, { "0.6", NULL }, { "0.7", NULL }, { "0.84", "0.84 - what the console versions show (recommended)" }, { "1.0", NULL } };
-static const OptionChoice DocumentZoom[] = { { "1.0", "1.0 - the game's own limit" }, { "2.0", NULL }, { "3.0", "3.0 (recommended)" }, { "4.0", NULL }, { "6.0", NULL } };
+static const OptionChoice DocumentScale[] = { { "0", "0 - Default" }, { "0.6", NULL }, { "0.7", NULL }, { "0.84", "0.84 - what the console versions show (recommended)" }, { "1.0", NULL } };
+static const OptionChoice DocumentZoom[] = { { "1.0", "1.0 - Default" }, { "2.0", NULL }, { "3.0", "3.0 (recommended)" }, { "4.0", NULL }, { "6.0", NULL } };
 static const OptionChoice SoftShadowStrength[] = { { "0", "0 - off, the game's hard edge" }, { "1", NULL }, { "2", "2 - soft (recommended)" }, { "3", NULL }, { "4", "4 - very soft" } };
-static const OptionChoice ShadowDistance[] = { { "1.0", "1.0 - the game's own" }, { "1.5", NULL }, { "2.0", "2.0 (recommended)" }, { "3.0", NULL }, { "4.0", NULL } };
-static const OptionChoice LodDistance[] = { { "0", "0 - always the full mesh" }, { "1.0", "1.0 - the game's own" }, { "2.0", NULL }, { "3.0", NULL } };
-static const OptionChoice CullingDistance[] = { { "0", "0 - the game's own" }, { "1.5", NULL }, { "2.0", "2.0 (recommended)" }, { "3.0", NULL }, { "4.0", NULL } };
+static const OptionChoice ShadowDistance[] = { { "1.0", "1.0 - On" }, { "1.5", NULL }, { "2.0", "2.0 (recommended)" }, { "3.0", NULL }, { "4.0", NULL } };
+static const OptionChoice LodDistance[] = { { "0", "0 - always the full mesh" }, { "1.0", "1.0 - On" }, { "2.0", NULL }, { "3.0", NULL } };
+static const OptionChoice CullingDistance[] = { { "0", "0 - On" }, { "1.5", NULL }, { "2.0", "2.0 (recommended)" }, { "3.0", NULL }, { "4.0", NULL } };
+static const OptionChoice BloomIntensity[] = { { "0.0", "0.0 - none" }, { "0.25", NULL }, { "0.5", NULL }, { "0.75", NULL }, { "1.0", "1.0 - On" }, { "1.5", NULL }, { "2.0", NULL }, { "3.0", NULL }, { "4.0", NULL } };
 static const OptionChoice Saturation[] = { { "0.0", "0.0 - grey" }, { "0.5", NULL }, { "0.75", NULL }, { "1.0", "1.0 - as the game has it" }, { "1.25", NULL }, { "1.5", NULL }, { "2.0", "2.0 - twice as vivid" } };
 static const OptionChoice Contrast[] = { { "0.8", NULL }, { "0.9", NULL }, { "1.0", "1.0 - as the game has it" }, { "1.1", NULL }, { "1.2", NULL }, { "1.3", NULL } };
-static const OptionChoice InterfaceScale[] = { { "1", "1 - the game's own" }, { "1.25", NULL }, { "1.5", NULL }, { "2", NULL }, { "2.5", NULL }, { "3", NULL } };
+static const OptionChoice InterfaceScale[] = { { "1", "1 - On" }, { "1.25", NULL }, { "1.5", NULL }, { "2", NULL }, { "2.5", NULL }, { "3", NULL } };
 static const OptionChoice FontThickness[] = { { "1", NULL }, { "2", "2 (recommended)" }, { "3", NULL }, { "4", NULL } };
 static const OptionChoice DeadZone[] = { { "3000", NULL }, { "4500", NULL }, { "6000", "6000 (recommended)" }, { "8000", NULL }, { "10000", NULL }, { "12000", NULL } };
 static const OptionChoice LookSpeed[] = { { "1.0", NULL }, { "1.5", NULL }, { "2.0", "2.0 (recommended)" }, { "2.5", NULL }, { "3.0", NULL }, { "4.0", NULL } };
@@ -94,6 +113,10 @@ static const struct { const char *Key; int Games; const OptionChoice *Choices; i
     Entry("iDynamicShadowsResolution", ForBoth, ShadowSize),
     Entry("sReverb", ForBoth, ReverbEnvironments),
     Entry("sType", ForBoth, FogType),
+    Entry("iVolumetric", ForPIH, VolumeFogModes),
+    Entry("iSoftParticles", ForPIH, SoftParticleModes),
+    Entry("iBloom", ForPIH, BloomModes),
+    Entry("iAnisotropicFiltering", ForPIH, AnisotropicModes),
     Entry("sVSync", ForBoth, VSyncModes),
     Entry("sReverbSounds", ForBoth, ReverbSounds),
     Entry("sButtonNames", ForBoth, ButtonNames),
@@ -112,6 +135,17 @@ static const struct { const char *Key; int Games; const OptionChoice *Choices; i
     Entry("fShadowRenderDistance", ForBoth, ShadowDistance),
     Entry("fLODRenderDistance", ForBoth, LodDistance),
     Entry("fCullingRenderDistance", ForPIH, CullingDistance),
+    Entry("fBloomIntensity", ForPIH, BloomIntensity),
+    Entry("fAmbientOcclusion", ForBoth, LightIntensity),
+    Entry("fAmbientOcclusionRadius", ForBoth, OcclusionRadius),
+    Entry("fAmbientOcclusionBias", ForBoth, OcclusionBias),
+    Entry("fAmbientOcclusionSmoothing", ForBoth, OcclusionSmoothing),
+    Entry("iAmbientOcclusionResolution", ForBoth, OcclusionResolution),
+    Entry("fVolumetricLightning", ForBoth, LightIntensity),
+    Entry("fVolumetricLightningBeam", ForBoth, LightShare),
+    Entry("fVolumetricLightningGlow", ForBoth, LightShare),
+    Entry("fBloomThreshold", ForPIH, BloomThreshold),
+    Entry("iBloomLevels", ForPIH, BloomLevels),
     Entry("fSaturation", ForBoth, Saturation),
     Entry("fContrast", ForBoth, Contrast),
     Entry("fInterfaceScale", ForBoth, InterfaceScale),
@@ -142,7 +176,7 @@ static void FindRefreshRates(void) {
     if (Done) return;
     Done = 1;
     RateChoices[0].Value = "0";
-    RateChoices[0].Label = "0 - the game's own choice";
+    RateChoices[0].Label = "0 - Default";
     RateCount = 1;
 
     int Rates[MaxRates], Found = 0;
@@ -334,12 +368,30 @@ int OptionHidden(const char *Key, GameId Game) {
     return 0;
 }
 
-/* The settings that are shown on another tab than their section's. */
-static const struct { const char *Key; const char *Tab; } Moved[] = {
-    { "sType", "AdvancedVideo" },       /* [Fog]: planar or radial, which is a picture setting like the others there */
+/* The category a setting is listed under, a path of folders separated by "/" ("Graphics/Shadows"): the launcher shows the paths as a tree, and a folder lists
+ * everything in the folders under it. The rules are tried in order for a setting of the section named; the first whose text is in the key (or, with no text,
+ * any key of that section) wins. A setting no rule takes is listed under its section's own name, and [AdvancedVideo]'s under "Graphics/Other". */
+static const struct { const char *Section; const char *Contains; const char *Path; } Categories[] = {
+    { "AdvancedVideo", "Anisotropic",         "Video" },
+    { "AdvancedVideo", "Shadow",              "Graphics/Shadows" },
+    { "AdvancedVideo", "AmbientOcclusion",    "Graphics/Ambient Occlusion" },
+    { "AdvancedVideo", "VolumetricLightning", "Graphics/Volumetric Lightning" },
+    { "AdvancedVideo", "Bloom",               "Graphics/Bloom" },
+    { "AdvancedVideo", "Flashlight",          "Graphics/Lighting" },
+    { "AdvancedVideo", "PerPixelLightning",   "Graphics/Lighting" },
+    { "AdvancedVideo", "MSAA",                "Graphics/Anti-Aliasing" },
+    { "AdvancedVideo", "LODRender",           "Graphics/Distance and Detail" },
+    { "AdvancedVideo", "CullingRender",       "Graphics/Distance and Detail" },
+    { "AdvancedVideo", "RenderAllPortals",    "Graphics/Distance and Detail" },
+    { "Fog",           NULL,                  "Graphics/Fog" },
+    { "Particles",     NULL,                  "Graphics/Particles" },
+    { "Water",         NULL,                  "Graphics/Water" },
 };
 
 const char *OptionTab(const char *Key, const char *Section) {
-    for (int Index = 0; Index < Count(Moved); Index++) if (strcmp(Moved[Index].Key, Key) == 0) return Moved[Index].Tab;
-    return Section;
+    for (int Index = 0; Index < Count(Categories); Index++) {
+        if (strcmp(Categories[Index].Section, Section) != 0) continue;
+        if (!Categories[Index].Contains || strstr(Key, Categories[Index].Contains)) return Categories[Index].Path;
+    }
+    return strcmp(Section, "AdvancedVideo") == 0 ? "Graphics/Other" : Section;
 }

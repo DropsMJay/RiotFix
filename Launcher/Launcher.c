@@ -1,6 +1,7 @@
 /* RiotFix Launcher: edits RiotFix.ini, checks how much memory the game's executable may use, and starts the game.
  *
- * It is one window with a tab for each [Section] of the settings file. The settings, their descriptions and their
+ * It is one window with a tree of categories on the left (Graphics / Shadows, Graphics / Bloom, Audio, ...) and the settings of the chosen one on
+ * the right; a folder lists everything in the folders under it. Which category a setting is in is decided in LauncherOptions.c. The settings, their descriptions and their
  * types are read from the file itself (LauncherIni.c), so a setting added to RiotFix.ini appears here without any
  * change to this program; only the settings that are a switch or a list are named in LauncherOptions.c. The game
  * and its executable are in LauncherGame.c.
@@ -28,14 +29,19 @@
 #define LVN_ENDSCROLL (LVN_FIRST - 82)     /* sent by version 6 of the list view when it has finished scrolling */
 #endif
 
+enum { TreeWidth = 170 };   /* the width of the category tree at 96 dpi; the list takes the rest of the 736 */
+
 enum {
-    IdStatus = 100, IdInstall, IdTabs, IdList,
+    IdStatus = 100, IdInstall, IdTree, IdList,
     IdLabel, IdCheck, IdComboList, IdEdit, IdUndo, IdProblem, IdSwatch, IdPick, IdResLabel, IdRes, IdWindowed,
-    IdDescription, IdMemoryText, IdMemoryButton, IdSave, IdSavePlay, IdClose,
+    IdSearchLabel, IdSearch, IdDescription, IdMemoryText, IdMemoryButton, IdSave, IdSavePlay, IdClose,
+    IdPresetLabel, IdPresetCombo, IdPresetApply,
 };
 
 static HINSTANCE Instance;
-static HWND Window, Tabs, List, Check, ComboList, Edit, UndoButton, Problem, Description, Swatch, PickButton;
+static HWND Window, Tree, List, Check, ComboList, Edit, UndoButton, Problem, Description, Swatch, PickButton;
+static HWND SearchBox;                              /* the search box: while it holds text, the list shows the settings of every tab that match it */
+static char SearchText[64];                         /* what it holds, in UTF-8 */
 static HWND ResLabel, ResCombo, WindowedCheck;     /* the size and the windowed choice the game keeps in the registry (The Suffering only) */
 static DisplayValues Display, DisplayLoaded;       /* what the boxes hold, and what the registry held when it was read */
 static const wchar_t *DisplayNote = L"";            /* why the boxes are not there, said on the Video tab */
@@ -44,6 +50,9 @@ static int SizeWidth[96], SizeHeight[96], SizeCount;
 static HBRUSH SwatchBrush;              /* the colour the swatch beside a colour setting shows */
 static COLORREF CustomColors[16];       /* the colour dialog's own palette of saved colours */
 static HWND MemoryText, MemoryButton, SaveButton, SavePlayButton;
+static HWND PresetCombo, PresetButton;              /* 0.6.62b: the presets (files of the Presets folder beside RiotFix.ini) */
+static wchar_t PresetNames[16][48], PresetNotes[16][200];
+static int PresetCount;
 static HFONT NormalFont, FixedFont;
 static int Dpi = 96;
 
@@ -52,8 +61,9 @@ static IniFile Ini;
 static int IniIsOpen;
 static AddressSpace Space = AddressUnknown;
 
-static char SectionNames[32][32];       /* the tabs: the sections that have settings in them */
-static int SectionCount;
+static char SectionNames[48][40];       /* the tree's items: the category paths that have settings in them, and the folders above them */
+static HTREEITEM SectionItems[48];
+static int SectionCount, CurrentSection = -1, TreeSyncing;   /* TreeSyncing: the program is choosing the item, not the person */
 static int Shown[512];                  /* the fields of the tab that is open, as indexes into Ini.Fields */
 static int ShownCount;
 static int Selected = -1;               /* index into Ini.Fields of the setting being edited, or -1 */
@@ -112,21 +122,27 @@ static void CreateFonts(void) {
 
 /* The window is laid out for 96 dpi, 760 x 640 pixels of client area, and scaled by Scale(). */
 static void CreateControls(void) {
-    Make(L"STATIC", L"", SS_LEFT, 0, 12, 10, 736, 18, IdStatus);
-    Make(L"STATIC", L"", SS_LEFT, 0, 12, 28, 736, 18, IdInstall);
+    Make(L"STATIC", L"", SS_LEFT, 0, 12, 10, 500, 18, IdStatus);
+    Make(L"STATIC", L"", SS_LEFT, 0, 12, 28, 500, 18, IdInstall);
+    Make(L"STATIC", L"Search:", SS_LEFT, 0, 530, 17, 50, 18, IdSearchLabel);
+    SearchBox = Make(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, WS_EX_CLIENTEDGE, 584, 14, 164, 24, IdSearch);
+    SendMessageW(SearchBox, EM_SETCUEBANNER, TRUE, (LPARAM)L"name or word...");
+    SendMessageW(SearchBox, EM_SETLIMITTEXT, 40, 0);
 
-    Tabs = Make(WC_TABCONTROLW, L"", WS_TABSTOP | WS_CLIPSIBLINGS, 0, 12, 52, 736, 300, IdTabs);
-    /* The list sits inside the tab control, but its place is only known once the tabs exist (see PlaceList). */
+    Tree = CreateWindowExW(WS_EX_CLIENTEDGE, WC_TREEVIEWW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | TVS_HASLINES | TVS_LINESATROOT | TVS_HASBUTTONS | TVS_SHOWSELALWAYS,
+                           Scale(12), Scale(52), Scale(TreeWidth), Scale(300), Window, (HMENU)(INT_PTR)IdTree, Instance, NULL);
+    SendMessageW(Tree, WM_SETFONT, (WPARAM)NormalFont, TRUE);
+    /* The list is to the right of the tree (see PlaceList). */
     List = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS,
-                           Scale(12), Scale(52), Scale(736), Scale(300), Window, (HMENU)(INT_PTR)IdList, Instance, NULL);
+                           Scale(12 + TreeWidth + 6), Scale(52), Scale(736 - TreeWidth - 6), Scale(300), Window, (HMENU)(INT_PTR)IdList, Instance, NULL);
     SendMessageW(List, WM_SETFONT, (WPARAM)NormalFont, TRUE);
     ListView_SetExtendedListViewStyle(List, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     LVCOLUMNW Column = { .mask = LVCF_TEXT | LVCF_WIDTH };
     Column.pszText = L"Setting";
-    Column.cx = Scale(300);
+    Column.cx = Scale(280);
     ListView_InsertColumn(List, 0, &Column);
     Column.pszText = L"Value";
-    Column.cx = Scale(380);
+    Column.cx = Scale(236);
     ListView_InsertColumn(List, 1, &Column);
 
     Make(L"STATIC", L"Value:", SS_LEFT, 0, 12, 364, 50, 20, IdLabel);
@@ -149,6 +165,9 @@ static void CreateControls(void) {
     MemoryText = Make(L"STATIC", L"", SS_LEFT, 0, 12, 546, 556, 38, IdMemoryText);
     MemoryButton = Make(L"BUTTON", L"", BS_PUSHBUTTON | WS_TABSTOP, 0, 580, 544, 168, 28, IdMemoryButton);
 
+    Make(L"STATIC", L"Preset:", SS_LEFT, 0, 12, 606, 50, 18, IdPresetLabel);
+    PresetCombo = Make(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 0, 66, 602, 196, 240, IdPresetCombo);
+    PresetButton = Make(L"BUTTON", L"Apply", BS_PUSHBUTTON | WS_TABSTOP, 0, 270, 598, 90, 30, IdPresetApply);
     SaveButton = Make(L"BUTTON", L"Save", BS_PUSHBUTTON | WS_TABSTOP, 0, 400, 598, 110, 30, IdSave);
     SavePlayButton = Make(L"BUTTON", L"Save and play", BS_PUSHBUTTON | WS_TABSTOP, 0, 518, 598, 116, 30, IdSavePlay);
     Make(L"BUTTON", L"Close", BS_PUSHBUTTON | WS_TABSTOP, 0, 642, 598, 106, 30, IdClose);
@@ -156,21 +175,18 @@ static void CreateControls(void) {
 
 /* ---- The settings: tabs and list ---- */
 
-/* The tab control keeps a strip of tab labels at its top, as high as its tabs, and none while it has no tabs. So the
- * list is put under the strip after the tabs are made, not before: placed first, it would cover the labels. */
+/* The list is to the right of the tree, both 300 high (at 96 dpi). */
 static void PlaceList(void) {
-    RECT Inside;
-    GetClientRect(Tabs, &Inside);
-    TabCtrl_AdjustRect(Tabs, FALSE, &Inside);
-    const int Left = Scale(12) + Inside.left + Scale(4), Top = Scale(52) + Inside.top + Scale(4);
-    /* On the Video tab the resolution and the windowed box (the game's own saved settings, not part of RiotFix.ini) sit above the list. */
-    const int Tab = Tabs ? TabCtrl_GetCurSel(Tabs) : -1;
-    const int OnVideo = DisplayShown && Tab >= 0 && Tab < SectionCount && strcmp(SectionNames[Tab], "Video") == 0;
-    const int NoteHere = !DisplayShown && *DisplayNote && Tab >= 0 && Tab < SectionCount && strcmp(SectionNames[Tab], "Video") == 0;
+    const int Left = Scale(12 + TreeWidth + 6), Top = Scale(52), Width = Scale(736 - TreeWidth - 6), Height = Scale(300);
+    MoveWindow(Tree, Scale(12), Top, Scale(TreeWidth), Height, TRUE);
+    /* On the Video category the resolution and the windowed box (the game's own saved settings, not part of RiotFix.ini) sit above the list. */
+    const int Found = SearchText[0] != 0;   /* a search is not in one category: the resolution boxes stay out of its list */
+    const int OnVideo = !Found && DisplayShown && CurrentSection >= 0 && CurrentSection < SectionCount && strcmp(SectionNames[CurrentSection], "Video") == 0;
+    const int NoteHere = !Found && !DisplayShown && *DisplayNote && CurrentSection >= 0 && CurrentSection < SectionCount && strcmp(SectionNames[CurrentSection], "Video") == 0;
     const int Band = OnVideo || NoteHere ? Scale(34) : 0;
     if (NoteHere) {
         SetWindowTextW(ResLabel, DisplayNote);
-        SetWindowPos(ResLabel, HWND_TOP, Left + Scale(4), Top + Scale(5), Scale(700), Scale(18), SWP_SHOWWINDOW);
+        SetWindowPos(ResLabel, HWND_TOP, Left + Scale(4), Top + Scale(5), Width - Scale(8), Scale(18), SWP_SHOWWINDOW);
         ShowWindow(ResCombo, SW_HIDE); ShowWindow(WindowedCheck, SW_HIDE);
     } else if (OnVideo) {
         SetWindowTextW(ResLabel, L"Resolution:");
@@ -180,10 +196,10 @@ static void PlaceList(void) {
     } else {
         ShowWindow(ResLabel, SW_HIDE); ShowWindow(ResCombo, SW_HIDE); ShowWindow(WindowedCheck, SW_HIDE);
     }
-    MoveWindow(List, Left, Top + Band, Inside.right - Inside.left - Scale(8), Inside.bottom - Inside.top - Scale(8) - Band, TRUE);
+    MoveWindow(List, Left, Top + Band, Width, Height - Band, TRUE);
 }
 
-/* The tab a setting is on. */
+/* The category a setting is in (a path). */
 static const char *TabOf(const IniField *Field) { return OptionTab(Field->Key, Field->Section); }
 
 /* "AdvancedVideo" is shown as "Advanced Video". */
@@ -196,21 +212,49 @@ static void TabLabel(const char *Section, wchar_t *Out, int Room) {
     Out[Length] = 0;
 }
 
+/* Whether the category Path is the one named by Node or lies in it (a folder holds the categories under it). */
+static int InSection(const char *Path, const char *Node) {
+    const size_t Length = strlen(Node);
+    return strncmp(Path, Node, Length) == 0 && (Path[Length] == 0 || Path[Length] == '/');
+}
+
+/* The item of the path, made (with the folders above it) when it is not there yet. */
+static int AddSection(const char *Path) {
+    for (int Index = 0; Index < SectionCount; Index++) if (strcmp(SectionNames[Index], Path) == 0) return Index;
+    if (SectionCount >= 48 || strlen(Path) >= sizeof SectionNames[0]) return -1;
+    HTREEITEM Parent = TVI_ROOT;
+    const char *Slash = strrchr(Path, '/');
+    if (Slash) {
+        char Above[40];
+        snprintf(Above, sizeof Above, "%.*s", (int)(Slash - Path), Path);
+        const int Up = AddSection(Above);
+        if (Up < 0) return -1;
+        Parent = SectionItems[Up];
+    }
+    const int Index = SectionCount;
+    snprintf(SectionNames[Index], sizeof SectionNames[0], "%s", Path);
+    wchar_t Label[64];
+    TabLabel(Slash ? Slash + 1 : Path, Label, 64);
+    TVINSERTSTRUCTW Insert = { .hParent = Parent, .hInsertAfter = TVI_LAST };
+    Insert.item.mask = TVIF_TEXT | TVIF_PARAM;
+    Insert.item.pszText = Label;
+    Insert.item.lParam = Index;
+    SectionItems[Index] = (HTREEITEM)SendMessageW(Tree, TVM_INSERTITEMW, 0, (LPARAM)&Insert);
+    SectionCount++;
+    return Index;
+}
+
 static void BuildTabs(void) {
     SectionCount = 0;
-    TabCtrl_DeleteAllItems(Tabs);
+    TreeSyncing = 1;
+    TreeView_DeleteAllItems(Tree);
     for (int Index = 0; Index < Ini.FieldCount; Index++) {
-        int Known = 0;
-        for (int Other = 0; Other < SectionCount; Other++) if (strcmp(SectionNames[Other], TabOf(&Ini.Fields[Index])) == 0) Known = 1;
-        if (Known || SectionCount >= 32 || OptionSectionHidden(TabOf(&Ini.Fields[Index])) || OptionHidden(Ini.Fields[Index].Key, Game.Id)) continue;
-        snprintf(SectionNames[SectionCount], sizeof SectionNames[0], "%s", TabOf(&Ini.Fields[Index]));
-        wchar_t Label[64];
-        TabLabel(SectionNames[SectionCount], Label, 64);
-        TCITEMW Item = { .mask = TCIF_TEXT };
-        Item.pszText = Label;
-        TabCtrl_InsertItem(Tabs, SectionCount, &Item);
-        SectionCount++;
+        const char *Path = TabOf(&Ini.Fields[Index]);
+        if (OptionSectionHidden(Path) || OptionHidden(Ini.Fields[Index].Key, Game.Id)) continue;
+        AddSection(Path);
     }
+    for (int Index = 0; Index < SectionCount; Index++) TreeView_Expand(Tree, SectionItems[Index], TVE_EXPAND);
+    TreeSyncing = 0;
     PlaceList();
 }
 
@@ -240,12 +284,36 @@ static void SetRow(int Row) {
     ListView_RedrawItems(List, Row, Row);        /* the check box is not text, so a changed box would not repaint the row by itself */
 }
 
-static void FillList(int Tab) {
+/* Whether Text holds Word, letters in either case (the search is for plain English words, so ASCII is enough). */
+static int HasWord(const char *Text, const char *Word) {
+    for (; *Text; Text++) {
+        int Same = 1;
+        for (int Index = 0; Word[Index] && Same; Index++) {
+            const int A = (unsigned char)Text[Index], B = (unsigned char)Word[Index];
+            if (!A) return 0;
+            if ((A >= 'A' && A <= 'Z' ? A + 32 : A) != (B >= 'A' && B <= 'Z' ? B + 32 : B)) Same = 0;
+        }
+        if (Same) return 1;
+    }
+    return 0;
+}
+
+/* A setting matches a search when its name, its key or its description holds the text. */
+static int MatchesSearch(const IniField *Field) {
+    const char *Friendly = OptionName(Field->Key);
+    return (Friendly && HasWord(Friendly, SearchText)) || HasWord(Field->Key, SearchText) || (Field->Description && HasWord(Field->Description, SearchText));
+}
+
+static void FillList(int Section) {
     Updating = 1;
     ListView_DeleteAllItems(List);
     ShownCount = 0;
-    for (int Index = 0; Index < Ini.FieldCount && ShownCount < 512; Index++)
-        if (Tab >= 0 && Tab < SectionCount && strcmp(TabOf(&Ini.Fields[Index]), SectionNames[Tab]) == 0 && !OptionHidden(Ini.Fields[Index].Key, Game.Id)) Shown[ShownCount++] = Index;
+    for (int Index = 0; Index < Ini.FieldCount && ShownCount < 512; Index++) {
+        const IniField *Field = &Ini.Fields[Index];
+        if (OptionHidden(Field->Key, Game.Id)) continue;
+        if (SearchText[0]) { if (!OptionSectionHidden(TabOf(Field)) && MatchesSearch(Field)) Shown[ShownCount++] = Index; }
+        else if (Section >= 0 && Section < SectionCount && InSection(TabOf(Field), SectionNames[Section])) Shown[ShownCount++] = Index;
+    }
     for (int Row = 0; Row < ShownCount; Row++) {
         LVITEMW Item = { .mask = LVIF_TEXT };
         Item.iItem = Row;
@@ -563,8 +631,17 @@ static void SelectRow(int Row) {
     ListView_SetItemState(List, Row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
 }
 
+/* Empties the search box; the list is filled again by whoever asked. */
+static void ClearSearch(void) {
+    SearchText[0] = 0;
+    Updating = 1;
+    SetWindowTextW(SearchBox, L"");
+    Updating = 0;
+}
+
 static void ShowTab(int Tab, int Row) {
-    TabCtrl_SetCurSel(Tabs, Tab);
+    CurrentSection = Tab;
+    if (Tab >= 0 && Tab < SectionCount) { TreeSyncing = 1; TreeView_SelectItem(Tree, SectionItems[Tab]); TreeSyncing = 0; }
     PlaceList();
     FillList(Tab);
     Selected = -1;
@@ -574,10 +651,12 @@ static void ShowTab(int Tab, int Row) {
 
 /* The settings were saved or read again, so every pointer into the old ones is gone. */
 static void Rebuild(void) {
-    int Tab = Tabs ? TabCtrl_GetCurSel(Tabs) : 0;
+    char Path[40];
+    snprintf(Path, sizeof Path, "%s", CurrentSection >= 0 && CurrentSection < SectionCount ? SectionNames[CurrentSection] : "");   /* the numbers may change; the path does not */
     int Row = ListView_GetNextItem(List, -1, LVNI_SELECTED);
     BuildTabs();
-    if (Tab < 0 || Tab >= SectionCount) Tab = 0;
+    int Tab = 0;
+    for (int Index = 0; Index < SectionCount; Index++) if (strcmp(SectionNames[Index], Path) == 0) Tab = Index;
     ShowTab(Tab, Row < 0 ? 0 : Row);
     UpdateTitle();
 }
@@ -590,7 +669,8 @@ static int SaveIni(void) {
         wchar_t Message[300], Reasoning[128];
         ToWide(Reason, Reasoning, 128);
         Format(Message, 300, L"%hs: %ls.\nNothing was saved.", Ini.Fields[Index].Key, Reasoning);
-        for (int Tab = 0; Tab < SectionCount; Tab++) if (strcmp(SectionNames[Tab], TabOf(&Ini.Fields[Index])) == 0) {
+        ClearSearch();   /* so that the setting with the problem is in the list */
+        for (int Tab = 0; Tab < SectionCount; Tab++) if (strcmp(SectionNames[Tab], TabOf(&Ini.Fields[Index])) == 0) {   /* the setting's own category, not a folder above it */
             ShowTab(Tab, 0);
             for (int Row = 0; Row < ShownCount; Row++) if (Shown[Row] == Index) SelectRow(Row);
         }
@@ -604,7 +684,7 @@ static int SaveIni(void) {
             /* The file was written but could not be read again: there are no settings to show any more. */
             IniIsOpen = 0;
             Selected = -1; ShownCount = 0; SectionCount = 0;
-            TabCtrl_DeleteAllItems(Tabs);
+            TreeSyncing = 1; TreeView_DeleteAllItems(Tree); TreeSyncing = 0; CurrentSection = -1;
             ListView_DeleteAllItems(List);
             ShowEditor();
             EnableWindow(SaveButton, FALSE);
@@ -627,6 +707,112 @@ static int SaveDisplay(void) {
 }
 
 static int SaveSettings(void) { return SaveIni() && SaveDisplay(); }
+
+/* ---- Presets (0.6.62b) ----
+ * A preset is a small .ini file in the Presets folder beside RiotFix.ini, with the same sections and keys. Applying one sets those settings in the list, as if they had been
+ * typed; nothing reaches the file until Save, and Undo on a setting still works. A setting the preset does not name is left as it is. */
+static void PresetDirectory(wchar_t *Out, int Room) {
+    wcsncpy(Out, Game.IniPath, (size_t)Room - 1);
+    Out[Room - 1] = 0;
+    wchar_t *Slash = wcsrchr(Out, L'\\');
+    if (Slash) Slash[1] = 0;
+    wcsncat(Out, L"Presets\\", (size_t)Room - wcslen(Out) - 1);
+}
+
+/* 0.6.66i: "Default", or a game's own ("TTB Default"), goes first in the list. */
+static int PresetIsDefault(const wchar_t *Name) {
+    const size_t Length = wcslen(Name);
+    return _wcsicmp(Name, L"Default") == 0 || (Length > 8 && _wcsicmp(Name + Length - 8, L" Default") == 0);
+}
+
+static int PresetOrder(const void *A, const void *B) {
+    const wchar_t *X = (const wchar_t *)A, *Y = (const wchar_t *)B;
+    const int DX = PresetIsDefault(X), DY = PresetIsDefault(Y);
+    if (DX != DY) return DY - DX;   /* Default first */
+    return _wcsicmp(X, Y);
+}
+
+static void LoadPresets(void) {
+    wchar_t Directory[MAX_PATH + 16], Pattern[MAX_PATH + 24];
+    PresetCount = 0;
+    SendMessageW(PresetCombo, CB_RESETCONTENT, 0, 0);
+    PresetDirectory(Directory, MAX_PATH + 16);
+    Format(Pattern, MAX_PATH + 24, L"%ls*.ini", Directory);
+    WIN32_FIND_DATAW Found;
+    HANDLE Find = FindFirstFileW(Pattern, &Found);
+    if (Find != INVALID_HANDLE_VALUE) {
+        do {
+            if ((Found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || PresetCount >= 16) continue;
+            {   /* 0.6.66i: [Preset] Game=PIH or TTB keeps a preset to its own game; a preset with no Game is listed for both */
+                wchar_t Path[MAX_PATH + 80], Wanted[16];
+                Format(Path, MAX_PATH + 80, L"%ls%ls", Directory, Found.cFileName);
+                GetPrivateProfileStringW(L"Preset", L"Game", L"", Wanted, 16, Path);
+                if (Wanted[0] && _wcsicmp(Wanted, Game.Id == GameTTB ? L"TTB" : L"PIH") != 0) continue;
+            }
+            wcsncpy(PresetNames[PresetCount], Found.cFileName, 47);
+            PresetNames[PresetCount][47] = 0;
+            wchar_t *Dot = wcsrchr(PresetNames[PresetCount], L'.');
+            if (Dot) *Dot = 0;
+            PresetCount++;
+        } while (FindNextFileW(Find, &Found));
+        FindClose(Find);
+    }
+    qsort(PresetNames, (size_t)PresetCount, sizeof PresetNames[0], PresetOrder);
+    for (int Index = 0; Index < PresetCount; Index++) {
+        wchar_t File[MAX_PATH + 80];
+        Format(File, MAX_PATH + 80, L"%ls%ls.ini", Directory, PresetNames[Index]);
+        GetPrivateProfileStringW(L"Preset", L"Description", L"", PresetNotes[Index], 200, File);
+        SendMessageW(PresetCombo, CB_ADDSTRING, 0, (LPARAM)PresetNames[Index]);
+    }
+    if (PresetCount > 0) SendMessageW(PresetCombo, CB_SETCURSEL, 0, 0);
+    EnableWindow(PresetCombo, PresetCount > 0 && IniIsOpen);
+    EnableWindow(PresetButton, PresetCount > 0 && IniIsOpen);
+}
+
+static void ApplyPreset(int Ask) {
+    const int Chosen = (int)SendMessageW(PresetCombo, CB_GETCURSEL, 0, 0);
+    if (!IniIsOpen || Chosen < 0 || Chosen >= PresetCount) return;
+    if (Ask) {   /* 0.6.62e: choosing in the box asks first, so a preset is not applied by a slip of the mouse; the Apply button does not ask */
+        wchar_t Question[400];
+        Format(Question, 400, L"Apply the preset %ls?\n\n%ls\n\nThe settings are set in the list; nothing is written to RiotFix.ini until you press Save.", PresetNames[Chosen], PresetNotes[Chosen]);
+        if (MessageBoxW(Window, Question, L"RiotFix Launcher", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    }
+    wchar_t Directory[MAX_PATH + 16], File[MAX_PATH + 80];
+    PresetDirectory(Directory, MAX_PATH + 16);
+    Format(File, MAX_PATH + 80, L"%ls%ls.ini", Directory, PresetNames[Chosen]);
+    static wchar_t Sections[4096], Lines[16384];
+    if (GetPrivateProfileSectionNamesW(Sections, 4096, File) == 0) { Say(MB_ICONERROR, L"The preset file could not be read."); return; }
+    int Set = 0, Missing = 0;
+    for (const wchar_t *Section = Sections; *Section; Section += wcslen(Section) + 1) {
+        if (_wcsicmp(Section, L"Preset") == 0) continue;
+        GetPrivateProfileSectionW(Section, Lines, 16384, File);
+        char SectionName[32];
+        ToUtf8(Section, SectionName, 32);
+        for (wchar_t *Line = Lines; *Line; Line += wcslen(Line) + 1) {
+            wchar_t *Equals = wcschr(Line, L'=');
+            if (!Equals || Equals == Line) continue;
+            *Equals = 0;
+            char Key[64], Value[256];
+            ToUtf8(Line, Key, 64);
+            ToUtf8(Equals + 1, Value, 256);
+            int Found = 0;
+            for (int Index = 0; Index < Ini.FieldCount; Index++) {
+                IniField *Field = &Ini.Fields[Index];
+                if (_stricmp(Field->Section, SectionName) != 0 || _stricmp(Field->Key, Key) != 0) continue;
+                IniSetValue(Field, Value);
+                Found = 1;
+                break;
+            }
+            if (Found) Set++; else Missing++;
+        }
+    }
+    Rebuild();
+    ShowEditor();
+    wchar_t Message[700];
+    Format(Message, 700, L"Preset %ls: %d settings set in the list%ls\n\n%ls\n\nPress Save to keep them. Most graphics settings are read when the game starts.", PresetNames[Chosen], Set,
+           Missing ? L" (some lines name a setting this RiotFix.ini does not have, and were skipped)." : L".", PresetNotes[Chosen]);
+    Say(MB_ICONINFORMATION, Message);
+}
 
 static void Play(void) {
     if (!SaveSettings()) return;
@@ -707,6 +893,7 @@ static void Start(void) {
     IniIsOpen = 0;
     if (OfferRecommendedIni() && IniOpen(&Ini, Game.IniPath, Error, 600)) IniIsOpen = 1;
     else if (*Error) Say(MB_ICONERROR, Error);
+    LoadPresets();
     if (IniIsOpen) Rebuild();
     else {
         SetWindowTextW(Description, L"RiotFix.ini was not found, so there are no settings to edit. You can still turn the 4 GB flag on or off and start the game.");
@@ -736,6 +923,14 @@ static LRESULT CALLBACK WindowProc(HWND Handle, UINT Message, WPARAM WParam, LPA
         case IdEdit:
             if (HIWORD(WParam) == EN_CHANGE) { wchar_t Text[512]; char Value[1536]; GetWindowTextW(Edit, Text, 512); ToUtf8(Text, Value, 1536); ValueChanged(Value); if (!Updating && IsShownColor()) ShowSwatch(Value); }
             break;
+        case IdSearch:
+            if (HIWORD(WParam) == EN_CHANGE && !Updating) {
+                wchar_t Text[64];
+                GetWindowTextW(SearchBox, Text, 64);
+                ToUtf8(Text, SearchText, sizeof SearchText);
+                if (IniIsOpen) ShowTab(CurrentSection >= 0 ? CurrentSection : 0, 0);
+            }
+            break;
         case IdPick: PickColor(); break;
         case IdRes:
             if (HIWORD(WParam) == CBN_SELCHANGE) {
@@ -750,6 +945,8 @@ static LRESULT CALLBACK WindowProc(HWND Handle, UINT Message, WPARAM WParam, LPA
             if (Selected >= 0) { IniSetValue(&Ini.Fields[Selected], Ini.Fields[Selected].Loaded); ShowEditor(); for (int Row = 0; Row < ShownCount; Row++) if (Shown[Row] == Selected) SetRow(Row); UpdateTitle(); }
             break;
         case IdMemoryButton: ChangeMemory(); break;
+        case IdPresetApply: if (HIWORD(WParam) == BN_CLICKED) ApplyPreset(0); break;
+        case IdPresetCombo: if (HIWORD(WParam) == CBN_SELCHANGE && !Updating) ApplyPreset(1); break;
         case IdSave: SaveSettings(); break;
         case IdSavePlay: Play(); break;
         case IdClose: CloseLauncher(); break;
@@ -757,7 +954,7 @@ static LRESULT CALLBACK WindowProc(HWND Handle, UINT Message, WPARAM WParam, LPA
         return 0;
     case WM_NOTIFY: {
         NMHDR *Header = (NMHDR *)LParam;
-        if (Header->idFrom == IdTabs && Header->code == TCN_SELCHANGE) ShowTab(TabCtrl_GetCurSel(Tabs), 0);
+        if (Header->idFrom == IdTree && Header->code == TVN_SELCHANGEDW && !TreeSyncing) { ClearSearch(); ShowTab((int)((NMTREEVIEWW *)LParam)->itemNew.lParam, 0); }
         else if (Header->idFrom == IdList && Header->code == NM_CUSTOMDRAW) return ListDrawing((NMLVCUSTOMDRAW *)LParam);
         else if (Header->idFrom == IdList && Header->code == LVN_ENDSCROLL) PlaceChoice();
         else if (Header->idFrom == IdList && Header->code == NM_CLICK) ListClicked((NMITEMACTIVATE *)LParam);
@@ -785,7 +982,7 @@ static LRESULT CALLBACK WindowProc(HWND Handle, UINT Message, WPARAM WParam, LPA
 int WINAPI wWinMain(HINSTANCE ThisInstance, HINSTANCE Previous, PWSTR CommandLine, int Show) {
     (void)Previous; (void)CommandLine;
     Instance = ThisInstance;
-    INITCOMMONCONTROLSEX Controls = { .dwSize = sizeof Controls, .dwICC = ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES };
+    INITCOMMONCONTROLSEX Controls = { .dwSize = sizeof Controls, .dwICC = ICC_TREEVIEW_CLASSES | ICC_LISTVIEW_CLASSES };
     InitCommonControlsEx(&Controls);
     GameFind(&Game);
 

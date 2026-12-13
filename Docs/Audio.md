@@ -910,3 +910,67 @@ Measured (logs of 0.6.29a and 0.6.29b, DSOAL, "Use 3D Sound Buffers" on):
 - Not known: where the ramp starts and why it stops there, and whether other levels ask for other templates (only one
   level was played). The caller chain in the log came out empty, so the writer's address was not found.
 - Limit: EAX is one room for every 3D sound, so a sound the game would leave dry takes the room too.
+
+
+## Ties That Bind: the combat music of an enemy wave is silent until the event ends (measured and read in Ghidra, 0.6.66k -> 0.6.66o)
+
+In `00a_Prison_Riot` the music of the enemy wave ("Combat Music", template `57_0012`, resource `57_00a0` = sound `003900a0`,
+41.936 s, 22,050 Hz stereo, looping) played at silence for the whole wave and became audible only when the event ended.
+The original PC game does the same; the user reports that the PS2 and Xbox versions play it (not measured by us).
+
+### What the log proves (`sWatchSound`, `[watch]` lines, 0.6.66l and 0.6.66m)
+
+- The request is `+0xB0` with flags `00000001` and fade `0.0`; the level music asks with flags 4 and a fade of 2.0 s. The
+  wave music lives in sound category 2, priority 5, several sounds at once; the level music (`00390093`, `0039009C`) in
+  category 1.
+- The sound's own fade is at 0 and its list entry volume is 0.800, but its volume factor (`+0x26`) is 0.0000: the engine
+  works the factor out as `(1 - category attenuation) * ...` when the sound enters the category (and when the category
+  is recalculated), and category 2's attenuation is 1.0 (silence) at that moment.
+- Category 2 rests at 1.0 from about 16 s on. The only things that move it afterwards are the scripted sequences: the
+  begin (`FUN_00454F60`) calls `FUN_00444610(2, 0.5, 0.5)` and the end (`FUN_00455350`) calls it with the value it saved
+  (1.0 in the logs) over 0.5 s. So the music is heard exactly while a sequence runs, which is when the wave ends.
+
+### The sound system object (ECX of `FUN_00447A10`, constructor `FUN_00445590`)
+
+- `+0x692` global attenuation (target `+0x696`, rate `+0x69A`), `+0x686` global pause, `+0x82E` all paused.
+- Seven categories (0 to 6) in blocks of 0x34 bytes from `+0x6BA`: `+0x00` pause, `+0x04` several at once (else one at a
+  time), `+0x08` volume, `+0x0C` attenuation (0 full, 1.0 silent), `+0x10` target, `+0x14` rate, `+0x18` the sound that
+  is leaving, `+0x1C` fade-out, `+0x20` fade-in, `+0x28` list, `+0x30` count. List entries are 0x10 bytes: sound,
+  priority, mask, entry volume.
+- `FUN_00444610(this, category, target, seconds)` sets a category's attenuation (0 seconds: at once, then every sound of
+  the category is recalculated through vtable `+0x60`). In the engine's vtable (base `0x5EAB38`) it is slot `+0x68`, so
+  `SufferingTTB.rfl` reaches it as `(*DAT_6deb20b4 + 0x68)(category, target, seconds)`; `+0xB0` is the play request
+  (`FUN_004476F0`). `FUN_004446B0` stores a category's default fade times (slot `+0x94`).
+- Volume applied by a sound: `(1 - [+0x22]) * [+0x26]`; the script "set volume" (`FUN_00446B10`) multiplies the category
+  and global attenuation into the factor.
+
+### What the level library does with the categories (SufferingTTB.rfl, base 0x6DD00000 in Ghidra)
+
+- Pairs that set categories 0, 1, 2, 4, 5 and 6 at once (category 3 is never touched): mute all, `(cat, 1.0, 0)`
+  (`FUN_6DDF8D30` and the method at `6DE3ECB0`, slot `+0x64` of its class; the base method `FUN_6DE298F0` just returns 1),
+  and release all, `(cat, 0.0, 0)` (`FUN_6DDF8A60` and `FUN_6DE3EC40`, called from `6DE3F020`). Category 6 fades in 1 s
+  in the muting at `6DE3ECB0`. The log's first line of a level shows the mute-all (categories 0, 1, 2, 4, 5 at 1.0, 3 at
+  0.0, 6 fading), and the release comes at about 7 s.
+- The release puts category 2 at 0.0, so 0.0 is the game's own value for "category 2 open". Something closes it again
+  (`0.016 -> 1.0` at 1 per second a few milliseconds after the release, and again at about 15 s): not found. The candidate
+  is the music trigger, `FUN_004561B0`, which sets category 2 to its own fields `[4]` over `[5]`; unproven.
+- The class of the Combat Music in the library (`FUN_6DDFB3C0` is a tick that yields to it, `FUN_6DDFB6C0` reads its
+  field `+0x60` for "active") was found by its class id `0xCD739B63`, which the exe does not hold (two `CMP` in the
+  library). The generic sound class (`FUN_6DDFBE80` plays, `FUN_6DDFBD10` swaps the sound with a fade, `FUN_6DDFBC20`
+  asks whether it plays) takes its flags and fade from fields of the object, which is where the wave's flags 1 and fade
+  0.0 come from. None of these calls the attenuation of a category.
+
+### The fix (RiotFix, always on, `RiotAudio.c`)
+
+A hook on the call to `FUN_004470A0` at `0x447BEC` (once per sound per frame). When category 2 has sounds in its list
+and its target attenuation is 1.0 or more, RiotFix calls `FUN_00444610(2, 0.0, 0.5)`; when the list is empty again it
+gives 1.0 back over 0.5 s, so a sequence that comes later finds what it always found. 0.5 (the value of a sequence) was
+tried first and heard too quiet; 0.0 is the game's own open value. Confirmed by the author in several places.
+
+### What is not known
+
+- What opens category 2 at the start of the wave on the PS2 and Xbox (no caller in the PC exe; the library's calls to
+  slot `+0x68` found so far are the mute and release pairs above).
+- Which script closes category 2 again after each release, and the meaning of the other fields of the Combat Music
+  template (`p1` to `p14`; `p5 = 5` equals the priority seen in the log, which may be chance; the inputs are "On" and
+  "Prefetch").

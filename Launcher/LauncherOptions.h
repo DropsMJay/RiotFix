@@ -34,8 +34,8 @@ OptionEditor OptionEditorFor(const char *Key, const char *Value, GameId Game);
 /* The name to show for a setting, or NULL when it has none and its own name is shown (Launcher/SettingNames.md). */
 const char *OptionName(const char *Key);
 
-/* The tab a setting is shown on: its own section, except for the few that are shown elsewhere (the setting stays in
- * its section of the file). */
+/* The category a setting is listed under, as a path of folders separated by "/" ("Graphics/Shadows"); the launcher shows
+ * the paths as a tree. A setting stays in its section of the file whatever its category. */
 const char *OptionTab(const char *Key, const char *Section);
 
 /* 1 for a setting that is not shown at all. */
