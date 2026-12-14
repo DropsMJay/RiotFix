@@ -72,7 +72,7 @@ More in `Docs/Launcher.md`.
 - **Sharper shadows (`iDynamicShadowsResolution`):** shadow texture size per character (original 256, up to 2048), with a matching depth buffer. **Soft shadows** (`fSoftShadows`, `iSoftShadowsSamples`), fade distance, who casts and who receives shadows (`iShadowCasters`, `iObjectsReceiveShadows`), minimum light angle. Both games.
 - **The flashlight per pixel (`iFlashlightPerPixel`):** the pool of light is round instead of a diamond on coarse floors.
 - **The flashlight's shadow (`iFlashlightDynamicShadow`):** characters cast a shadow in its light, with a soft edge (`iFlashlightShadowFilter`, `fFlashlightShadowSpread`). In Ties That Bind the shadow also falls on the world (`iFlashlightWorldShadow`): ground, walls, and the fence as a caster.
-- **The Suffering:** `iLightsPerPixel` lights the scene's other lights per pixel; `iFlashlightCone` makes the cone close or open near a wall; `fCullingRenderDistance` raises the object draw distance.
+- **The Suffering:** `iPerPixelLightning` lights the scene's other lights per pixel; `iFlashlightCone` makes the cone close or open near a wall; `fCullingRenderDistance` raises the object draw distance.
 - **Level of detail (`fLODRenderDistance`):** characters and objects keep their full mesh at longer distances.
 - **Fog (`sType` in `[Fog]`):** `radial` fog is computed on the distance to the camera instead of the depth, so things at the edge of the screen fog like those at the centre.
 - **`[Shader]`:** the picture in black and white, saturation and contrast (`iBlackAndWhite`, `iColourGrading`).
@@ -112,6 +112,7 @@ slot 40 of the sound system) and counting what it answered.
   mixing since Vista: 4406 failures in one logged session, 0 with this on.
 - **Reverb.** Ties That Bind asks DirectSound for the reverb its levels choose, but Windows 11 no longer registers that effect; RiotFix hands it another (`iCarryEngineReverb`). Under DSOAL the game's own reverb goes through EAX 3.0 (`iEngineReverbThroughEax`, `iEngineReverbBoost`). The Suffering gains a reverb of its own, always the stone corridor.
 - **Ties That Bind, with "Use 3D Sound Buffers" on:** voices and moans follow each other on time (`iFixVoiceEndDelay`, `iFixSoundTailHold`): each sound was held for half a second after its end, and a short one for about two and a half seconds after it began.
+- **Ties That Bind, the combat music of an enemy wave:** it was silent until the event ended, because its sound category (2) rests at full attenuation and only a scripted sequence opened it. RiotFix opens it while a sound is in it and closes it again afterwards (always on; `Docs/Audio.md`).
 - **`sAudioDevice`** (*experimental*): the device the sound plays on, by the name DirectSound lists it under. Empty = the game's own choice.
 
 `Scripts/NameSounds.py` writes the package and record of each sound next to the sizes in `RiotFix.log`. `Docs/Audio.md` has the whole picture.

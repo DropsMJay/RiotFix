@@ -12,7 +12,7 @@
 #include "RiotCore.h"
 #include "RiotAccessibility.h"
 
-/* Reads [Display] and [Widescreen] from RiotFix.ini and applies the fixes to CurrentGame. */
+/* Reads [Video] from RiotFix.ini and applies the fixes to CurrentGame. */
 void RiotDisplayApply(void);
 
 /* ---------------------------------------------------------------- The screen */
@@ -43,5 +43,9 @@ void RiotTextIdle(void);
 /* ---------------------------------------------------------------- Diagnostics */
 int RiotLogHudOn(void);                                     /* [Debug] LogHud */
 void RiotLogFont(const TextCall *Call, DWORD Caller);
+
+/* ---------------------------------------------------------------- The game window (was RiotWindow.h) */
+/* Reads the window settings of [Video] and [General] from RiotFix.ini and applies the fixes to CurrentGame. */
+void RiotWindowApply(void);
 
 #endif

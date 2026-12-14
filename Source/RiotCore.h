@@ -22,7 +22,7 @@
  * again. So a version with no letter is something that was published, and one with a letter says for itself that
  * it is not. Before this rule, releases and test builds both took the next number and six of them went in an
  * evening, which told a bug reporter nothing about what he was running. */
-#define RiotFixVersion "0.6.34a"
+#define RiotFixVersion "0.6.66"
 /* The build's own date and time, so two builds of the same version can be told apart - which matters while a fix is
  * being tested several times in an evening. Build.sh passes a sortable stamp; __DATE__ / __TIME__ is the fallback so
  * the source still compiles without it. RiotFixBuildVersion is what the log and the window title carry. */
@@ -41,6 +41,9 @@ typedef enum {
 } RiotGame;
 
 extern RiotGame CurrentGame;
+/* The game's units in one editor unit (what the editor's distances are in): 2048 in The Suffering. In Ties That Bind a unit is about an editor unit (0.6.66c: the lights' strengths
+ * of the glow, 4 to 6 there against 2.4e7 to 5.4e7 here, and the flashlight's reach, 15 there against 24576, both say about 2048 to 1; the near plane is 0.15625 against 32). */
+float RiotUnitsPerEditor(void);
 
 /* The game's .rfl (the game code; the .exe is the engine). Only valid once the game has loaded it. */
 HMODULE RflModule(void);
@@ -63,10 +66,12 @@ void LogClose(void);       /* Back to open-append-close per message. */
 void Log(const char *Format, ...) __attribute__((format(printf, 1, 2)));
 void RotateLogs(const char *Folder);
 
+/* The setting's name in the .ini starts with a letter for its type (fKey, iKey, sKey). */
 float IniFloat(const char *Section, const char *Key, float Default);
+int IniFind(const char *Section, char Type, const char *Key, char *Out, DWORD Room);   /* the setting's text under the letter Type (f, i or s); 1 when it is there */
+void IniText(const char *Section, const char *Key, const char *Default, char *Out, DWORD Room);   /* text, whole line value; Default when absent */
 int IniInt(const char *Section, const char *Key, int Default);
 int IniWriteInt(const char *Section, const char *Key, int Value);   /* 1 when written; Windows' profile function is meant to leave the other lines alone (not tried on this file) */
-int IniTestInt(const char *Section, const char *Key, int Default);   /* [Testing] first, then the old section */
 
 /* Writes "module+offset" for a code address (e.g. "SUFFERING.EXE+0x4a0ac8"). */
 void AddressName(DWORD Address, char *Out, size_t Size);

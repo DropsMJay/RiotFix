@@ -1,14 +1,14 @@
 /*
  * RiotGui - RiotFix's own window, drawn with Dear ImGui over the game
  *
- * DRAFT (not compiled, not tried in play).
+ * Back in the build in 0.6.61a (see RiotGui.c).
  *
  * Licence: MIT
  */
 #ifndef RiotGuiHeader
 #define RiotGuiHeader
 
-/* Reads [Gui] from RiotFix.ini; when it is on and the build has Dear ImGui, watches the device and shows the window
+/* Reads [Debug] iGuiWindow, iGuiKey, iGuiReloadKey and iGuiShowFps from RiotFix.ini; when it is on and the build has Dear ImGui, watches the device and shows the window
  * on a key. Call it before the game creates its device. */
 void RiotGuiApply(void);
 

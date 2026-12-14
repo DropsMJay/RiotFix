@@ -18,7 +18,7 @@
  *   loaded before the executable's static constructors run, so the managers start with the new budget.
  * - Redirects the three setter calls of slot 4 to SetBudgetHook, which passes the configured budget instead and
  *   logs the first calls, so the log shows whether and when the game re-applies the budgets.
- * - [Memory] LogUsage=1 starts a thread that logs every new peak of the amount in use of each manager.
+ * - [Modding] LogBudgetUse=1 starts a thread that logs every new peak of the amount in use of each manager.
  *
  * Budgets can only be raised: a value lower than the original is rejected. Video keeps its original 0 (no limit).
  *
@@ -31,7 +31,8 @@
 
 /* ================================================================ Per-game addresses */
 typedef struct {
-    const char *Name;       /* also the RiotFix.ini key in [Memory] */
+    const char *Name;       /* what the log calls it */
+    const char *Key;        /* the RiotFix.ini key in [Modding], without its letter */
     DWORD Push;             /* "push imm32" of the static constructor, followed by "mov ecx, Manager" */
     DWORD Manager;
     DWORD Original;         /* original budget in bytes */
@@ -48,28 +49,28 @@ typedef struct {
 
 static const MemoryAddresses Addresses[GameCount] = {
     [GamePIH] = {
-        { { "Model",     0x582A90, 0x5C7880, 0xA00000 },
-          { "Texture",   0x582B70, 0x5C8BD0, 0xF00000 },
-          { "Animation", 0x582930, 0x5C5EF0, 0x600000 },
-          { "Sound",     0x582BD0, 0x5C9478, 0x1E00000 },
-          { "Sequence",  0x582B90, 0x5C9010, 0x10000 },
-          { "String",    0x582BF0, 0x5C9C98, 0x5000 },
-          { "Lighting",  0x582C30, 0x5CA170, 0x100000 },
-          { "Waveform",  0x582AD0, 0x5C8118, 0x10000 },
-          { "Font",      0x582AF0, 0x5C8558, 0x2800 } }, 9,
+        { { "Model", "ModelBudget",     0x582A90, 0x5C7880, 0xA00000 },
+          { "Texture", "TextureBudget",   0x582B70, 0x5C8BD0, 0xF00000 },
+          { "Animation", "AnimationBudget", 0x582930, 0x5C5EF0, 0x600000 },
+          { "Sound", "SoundBudget",     0x582BD0, 0x5C9478, 0x1E00000 },
+          { "Sequence", "SequenceBudget",  0x582B90, 0x5C9010, 0x10000 },
+          { "String", "StringBudget",    0x582BF0, 0x5C9C98, 0x5000 },
+          { "Lighting", "LightingBudget",  0x582C30, 0x5CA170, 0x100000 },
+          { "Waveform", "WaveformBudget",  0x582AD0, 0x5C8118, 0x10000 },
+          { "Font", "FontBudget",      0x582AF0, 0x5C8558, 0x2800 } }, 9,
         { 0x40181A, 0x401829, 0x401838 }, 0x4627A0,
         { 0x58C2B0, 0x58C310, 0x58C358, 0x58C3B0, 0x58C3F8, 0x58FC10, 0x590198, 0x590728, 0x590EC0, 0x591AA0, 0x591E50 }, 11 },
     [GameTTB] = {
-        { { "Model",     0x5D9390, 0x63AA88, 0xA00000 },
-          { "Texture",   0x5D94C0, 0x63C2E0, 0xF00000 },
-          { "Animation", 0x5D9230, 0x639458, 0x600000 },
-          { "Sound",     0x5D9520, 0x63CBB8, 0x1E00000 },
-          { "Sequence",  0x5D94E0, 0x63C738, 0x20000 },
-          { "String",    0x5D9540, 0x63D3F0, 0x5000 },
-          { "Lighting",  0x5D9582, 0x63D8E0, 0x100000 },
-          { "Waveform",  0x5D93D2, 0x63B350, 0x10000 },
-          { "Font",      0x5D9440, 0x63BC08, 0x2800 },
-          { "ScreenSet", 0x5D9402, 0x63B7A8, 0x26C00 } }, 10,
+        { { "Model", "ModelBudget",     0x5D9390, 0x63AA88, 0xA00000 },
+          { "Texture", "TextureBudget",   0x5D94C0, 0x63C2E0, 0xF00000 },
+          { "Animation", "AnimationBudget", 0x5D9230, 0x639458, 0x600000 },
+          { "Sound", "SoundBudget",     0x5D9520, 0x63CBB8, 0x1E00000 },
+          { "Sequence", "SequenceBudget",  0x5D94E0, 0x63C738, 0x20000 },
+          { "String", "StringBudget",    0x5D9540, 0x63D3F0, 0x5000 },
+          { "Lighting", "LightingBudget",  0x5D9582, 0x63D8E0, 0x100000 },
+          { "Waveform", "WaveformBudget",  0x5D93D2, 0x63B350, 0x10000 },
+          { "Font", "FontBudget",      0x5D9440, 0x63BC08, 0x2800 },
+          { "ScreenSet", "ScreenSetBudget", 0x5D9402, 0x63B7A8, 0x26C00 } }, 10,
         { 0x40189A, 0x4018A9, 0x4018B8 }, 0x4687A0,
         { 0x5E62F0, 0x5E6360, 0x5E63B8, 0x5E6420, 0x5E6478, 0x5E6660, 0x5EAB38, 0x5EB0F8, 0x5EB658, 0x5EBE68, 0x5EC7D0, 0x5ECB90 }, 12 },
 };
@@ -77,7 +78,7 @@ static const MemoryAddresses *A;
 
 /* Budget chosen for each site (0 = unchanged). */
 static DWORD Chosen[MaximumBudgets];
-static int LogUsage;   /* [Memory] LogUsage */
+static int LogUsage;   /* [Modding] LogBudgetUse */
 
 #define MaximumBudgetBytes (1024u << 20)   /* 1 GB: the process only has 2 GB of addresses without LAA */
 
@@ -152,11 +153,11 @@ void RiotMemoryApply(void) {
 
     for (int Index = 0; Index < A->BudgetCount; Index++) {
         const BudgetSite *Site = &A->Budgets[Index];
-        float Megabytes = IniFloat("Memory", Site->Name, 0.0f);
+        float Megabytes = IniFloat("Modding", Site->Key, 0.0f);
         if (Megabytes <= 0.0f) continue;
         DWORD Bytes = Megabytes >= 1024.0f ? MaximumBudgetBytes : (DWORD)(Megabytes * 1048576.0f);
         if (Bytes < Site->Original || Bytes > MaximumBudgetBytes) {
-            Log("Memory.%s=%g is invalid (use %.2f to 1024 MB, or 0 for the original)", Site->Name, Megabytes, Site->Original / 1048576.0);
+            Log("Modding.%s=%g is invalid (use %.2f to 1024 MB, or 0 for the original)", Site->Key, Megabytes, Site->Original / 1048576.0);
             continue;
         }
         if (Bytes == Site->Original) continue;
@@ -181,7 +182,7 @@ void RiotMemoryApply(void) {
        usage logging is on, so the log always says who sets the budgets. */
     int AnyChosen = 0;
     for (int Index = 0; Index < A->BudgetCount; Index++) AnyChosen |= Chosen[Index] != 0;
-    LogUsage = IniInt("Memory", "LogUsage", 0);
+    LogUsage = IniInt("Modding", "LogBudgetUse", 0);
     if (AnyChosen || LogUsage) {
         OriginalSetBudget = (SetBudgetFunctionType)A->Setter;
         int Hooked = 0;

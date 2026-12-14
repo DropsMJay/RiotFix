@@ -8,7 +8,7 @@
 
 #include "RiotCore.h"
 
-/* Reads [Window] from RiotFix.ini and applies the fixes to CurrentGame. */
+/* Reads the window settings of [Video] and [General] from RiotFix.ini and applies the fixes to CurrentGame. */
 void RiotWindowApply(void);
 
 #endif

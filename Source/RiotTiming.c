@@ -21,7 +21,7 @@
  * 0x43BEC8 to 0x402570; cdecl, no arguments, returns int). The call is redirected to FrameHook, which waits for the
  * frame rate limit, runs the registered RiotFix callbacks and then the frame function.
  *
- * Frame rate limit ([Timing] MaxFrameRate). The games misbehave above 60 frames per second (the physics and some
+ * Frame rate limit ([Video] MaxFrameRate). The games misbehave above 60 frames per second (the physics and some
  * animations run from the frame time without a cap), so the hook holds each pass until the frame's share of a second
  * has gone by. The wait sleeps while more than two milliseconds are left (with the system timer at 1 ms, asked of
  * winmm when it is there) and spins for the rest, which keeps the pace without burning a core. The next frame is
@@ -93,7 +93,7 @@ void RiotTimingApply(void) {
     if (CurrentGame == GameUnknown) return;
     const TimingAddresses *A = &Addresses[CurrentGame];
 
-    if (IniInt("Timing", "FixLoadingDeadlock", 1)) {
+    if (IniInt("General", "FixLoadingDeadlock", 1)) {
         unsigned char Enter[5] = {0xB9}, Leave[5] = {0x68};
         memcpy(Enter + 1, &A->ModelLock, 4); memcpy(Leave + 1, &A->ModelLock, 4);
         int Ok = BytesAre(A->EnterModelLock, Enter, 5) && BytesAre(A->LeaveModelLock, Leave, 5) &&
@@ -101,9 +101,9 @@ void RiotTimingApply(void) {
         Log("Loading deadlock (one lock order for models and resources): %s", Ok ? "ok" : "FAILED (unexpected bytes)");
     }
 
-    const int MaxFrameRate = IniInt("Timing", "MaxFrameRate", 60);
+    const int MaxFrameRate = IniInt("Video", "MaxFrameRate", 60);
     if (MaxFrameRate > 0) {
-        if (MaxFrameRate < 10 || MaxFrameRate > 1000) Log("Timing.MaxFrameRate=%d is invalid (10 to 1000, or 0)", MaxFrameRate);
+        if (MaxFrameRate < 10 || MaxFrameRate > 1000) Log("Video.MaxFrameRate=%d is invalid (10 to 1000, or 0)", MaxFrameRate);
         else {
             QueryPerformanceFrequency(&Frequency);
             FrameSeconds = 1.0 / (double)MaxFrameRate;

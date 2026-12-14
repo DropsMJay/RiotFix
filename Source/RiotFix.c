@@ -8,15 +8,41 @@
  * This file is only the entry point: the dinput8 proxy, the location of RiotFix.ini / RiotFix.log, and the order
  * in which the modules are applied. Each module owns its own per-game address table.
  *
- *   RiotCore         log, settings, game detection, memory helpers
- *   RiotMemory       resource cache budgets
- *   RiotRendering    shadows, level of detail, draw distance
- *   RiotSystem       debug output, registry flushes, DirectPlay check, free disk space
- *   RiotDisplay      game window, video modes, message loops
- *   RiotInput        mouse timing, menu cursor input
- *   RiotTiming       threads, locks, frame timing
- *   RiotTexture      texture loading
- *   RiotDiagnostics  crash log, minidump, memory report
+ * The modules (one .c and one .h each), by what they are about:
+ *
+ *   Core and entry
+ *     RiotCore            log, settings, game detection, memory helpers
+ *     RiotSystem          debug output, registry flushes, DirectPlay check, free disk space;
+ *                         also threads, locks, the frame rate limit and the frame hook
+ *     RiotDiagnostics     crash log, minidump, memory report; also the log of the files the game opens
+ *                         and the watch on who writes the display size
+ *     RiotMemory          resource cache budgets
+ *   Window, video and interface
+ *     RiotDisplay         video modes, widescreen, HUD placement, message loops; also the window itself
+ *     RiotAntiAlias       multisample anti-aliasing
+ *     RiotAccessibility   interface size, text outline
+ *     RiotButtons         controller-button glyphs in the game's fonts (RiotButtonAtlas.c: generated)
+ *     RiotSettings        the display settings in the registry (only the parked GUI calls it)
+ *   Direct3D, lights, shadows and fog
+ *     RiotDevice          the one place that watches the Direct3D device
+ *     RiotRendering       shadow settings, level of detail, draw distance; also the soft shadows and
+ *                         the measurement of the game's shadows
+ *     RiotFlashlightShadow  the flashlight's depth map and its lookup
+ *     RiotPixelLight      the pixel shaders of RiotFix's own: lights per pixel and the cone mask
+ *     RiotLightShader     the text of the light shaders (RiotPixelShaderData.c: generated)
+ *     RiotLightTrace      measurement of the game's lights and pixel stages
+ *     RiotVertexShader    the game's vertex shaders: measuring and the radial fog rewrite
+ *     RiotFog             the game's fog
+ *     RiotBloom            the game's bloom: off, on the whole scene, or turned down
+ *     RiotShader          the shader the scene is drawn through (black and white, colour grading)
+ *   Resources
+ *     RiotTexture, RiotTextureFormat   texture loading and the .dds files that replace it
+ *     RiotModel           model loading
+ *   Audio and controls
+ *     RiotAudio           DirectSound, reverb, voices, EAX
+ *     RiotSdl, RiotPad    SDL3 and the console pad as a device of the engine
+ *     RiotInput           mouse timing, menu cursor input
+ *     RiotAimAssist       the auto-targeting the level library already carries
  *
  * Build: see Build.sh
  * Licence: MIT
@@ -30,16 +56,26 @@
 #include "RiotDisplay.h"
 #include "RiotInput.h"
 #include "RiotPad.h"
-#include "RiotWindow.h"
 #include "RiotAudio.h"
 #include "RiotTexture.h"
+#include "RiotModel.h"
 #include "RiotButtons.h"
 #include "RiotAimAssist.h"
-#include "RiotFiles.h"
-#include "RiotTrap.h"
-#include "RiotSdl.h"
-#include "RiotTiming.h"
+#include "RiotFog.h"
+#include "RiotBloom.h"
+#include "RiotDepth.h"
+#include "RiotDrawCensus.h"
+#include "RiotVolumeFog.h"
+#include "RiotSoftParticles.h"
+#include "RiotAnisotropic.h"
+#include "RiotAntiAlias.h"
+#include "RiotVertexShader.h"
+#include "RiotLightTrace.h"
+#include "RiotPixelLight.h"
 #include "RiotDiagnostics.h"
+#include "RiotSdl.h"
+#include "RiotGui.h"
+#include "RiotHitch.h"
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
@@ -124,8 +160,24 @@ static void Start(HINSTANCE Instance) {
         RiotAudioApply();
         RiotSdlApply();
         RiotAimAssistApply();   /* before the timing module, whose frame hook runs what is registered */
+        RiotFogApply();         /* a measurement only; asks RiotDevice for the device before the game makes it */
+        RiotAntiAliasApply();   /* like the fog and the shaders, it only asks RiotDevice for the device */
+        RiotAnisotropicApply();  /* 0.6.64a: anisotropic texture filtering; watches SetTexture and SetSamplerState */
+        RiotBloomApply();        /* redirects the one call that draws the bloom; needs nothing from the others */
+        RiotDepthApply();          /* a measurement and a test: the depth buffer and the depth texture formats */
+        RiotDrawCensusApply();
+        RiotVolumeFogApply();      /* the depth fog: asks for the INTZ depth and for a pass at the bloom's call */     /* a measurement only: how the game's draws are made, in groups */
+        RiotSoftParticlesApply();   /* soft particles: the big sprites fade where the scene touches them */
+        RiotHitchApply();          /* 0.6.61k: [Debug] iLogHitches, a log line for every long frame and what it was spent on */
+        RiotGuiApply();            /* 0.6.61a: the window (Dear ImGui) and the live settings; the modules above have registered theirs by now */
+        RiotVertexShaderApply();   /* a measurement only, too: the vertex shaders the game creates */
+        RiotShadowSoftApply();     /* soft shadows: only asks RiotDevice to tell it about a Reset */
+        RiotShadowTraceApply();    /* a measurement only: the shadow textures and the receivers' draw states */
+        RiotPixelLightApply();     /* the test of a pixel shader of ours; a measurement only */
+        RiotLightTraceApply();     /* a measurement only: the lights' vertex shader constants; after the fog, whose hook it chains to */
         RiotTimingApply();
         RiotTextureApply();
+        RiotModelApply();     /* a measurement only for now: the model chunks the game reads */
         RiotButtonsApply();   /* after the texture module, whose reader it hands the atlas to */
         RiotFilesApply();     /* a diagnostic: it only writes to the log */
     }

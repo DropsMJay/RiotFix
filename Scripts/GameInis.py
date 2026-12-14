@@ -33,7 +33,7 @@ Games = {
             ("Modding", "fScreenSetBudget"): "4",
             ("Video", "sTitle"): "The Suffering: Ties That Bind",
         },
-        "Drop": {("AdvancedVideo", "fCullingRenderDistance"), ("Audio", "iEngineReverb"), ("Modding", "iModLoader"), ("Modding", "iFlipTextures"), ("Modding", "iLogLoadedFiles"), ("Controller", "iControllerIcons"), ("Controller", "iControllerIconOffset"), ("Controller", "iAimAssist"), ("Debug", "iDumpChunks")},
+        "Drop": {("AdvancedVideo", "fCullingRenderDistance"), ("Audio", "iEngineReverb"), ("Modding", "iModLoader"), ("Modding", "iFlipTextures"), ("Modding", "iLogLoadedFiles"), ("Controller", "iControllerIcons"), ("Controller", "iControllerIconOffset"), ("Controller", "iAimAssist"), ("Debug", "iDumpChunks"), ("AdvancedVideo", "iBloom"), ("AdvancedVideo", "fBloomIntensity"), ("Debug", "iLogBloom")},
     },
 }
 

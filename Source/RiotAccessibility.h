@@ -1,7 +1,7 @@
 /*
  * RiotAccessibility - what makes the game easier to see and to use
  *
- * Interface size (HUD and mouse cursor) and text outline, all from the [Accessibility] section.
+ * Interface size (HUD and mouse cursor) and text outline, all from the [Interface] section.
  * The layout itself (4:3 anchoring, menu box) stays in RiotDisplay; this module only asks it
  * where an element belongs and how the text passes work.
  *
@@ -18,12 +18,12 @@
    4 x 4 matrix as the 10th argument). PIH has 9 arguments, TTB 10 ("ret 24h" / "ret 28h"). */
 typedef struct { void *Self; DWORD Arguments[10]; } TextCall;
 
-/* Reads [Accessibility]. Called before RiotDisplayApply, which asks for the interface size. */
+/* Reads [Interface]. Called before RiotDisplayApply, which asks for the interface size. */
 void RiotAccessibilityRead(void);
 /* Hooks the text outline and the cursor. Called after RiotDisplayApply. */
 void RiotAccessibilityApply(void);
 
-/* [Accessibility] InterfaceScale: 1 = the game's size. Also the cursor's size (on top of its automatic size). */
+/* [Interface] InterfaceScale: 1 = the game's size. Also the cursor's size (on top of its automatic size). */
 float RiotInterfaceScale(void);
 /* Moves a point of the HUD out from the side it is anchored to and from the third of the screen it is in. */
 void RiotScalePoint(float *X, float *Y, int Anchor, float CentreY);

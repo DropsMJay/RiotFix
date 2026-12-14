@@ -9,7 +9,7 @@ import re, struct, sys, os
 
 OPCODES = {'mov': (1, 2), 'add': (2, 3), 'sub': (3, 3), 'mad': (4, 4), 'mul': (5, 3), 'rcp': (6, 2), 'rsq': (7, 2),
            'dp3': (8, 3), 'dp4': (9, 3), 'min': (10, 3), 'max': (11, 3), 'lrp': (18, 4), 'frc': (19, 2),
-           'cmp': (0x58, 4), 'texld': (0x42, 3), 'texkill': (0x41, 1), 'nrm': (0x24, 2), 'pow': (0x20, 3), 'abs': (0x23, 2)}
+           'exp': (14, 2), 'log': (15, 2), 'cmp': (0x58, 4), 'texld': (0x42, 3), 'texkill': (0x41, 1), 'nrm': (0x24, 2), 'pow': (0x20, 3), 'abs': (0x23, 2)}
 TYPES = {'r': 0, 'v': 1, 'c': 2, 't': 3, 's': 10, 'oC': 8, 'oDepth': 9}
 VERTEX_TYPES = {'r': 0, 'v': 1, 'c': 2, 'oPos': 4, 'oD': 5, 'oT': 6}   # vs_1_1: the instruction token carries no operand count
 VERTEX_OPCODES = {'mov': (1, 2), 'add': (2, 3), 'mul': (5, 3), 'mad': (4, 4), 'dp3': (8, 3), 'dp4': (9, 3), 'm4x4': (20, 3)}

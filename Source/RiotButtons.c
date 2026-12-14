@@ -153,10 +153,10 @@ unsigned RiotButtonCode(int FamilyIndex, int Input) {
 }
 
 void RiotButtonsApply(void) {
-    if (CurrentGame == GameUnknown || !IniInt("Buttons", "Glyphs", 1)) return;
+    if (CurrentGame == GameUnknown || !IniInt("Controller", "ControllerIcons", 1)) return;
     const ButtonAddresses *A = &Addresses[CurrentGame];
     if (!A->Loader) return;
-    IconOffset = IniInt("Buttons", "IconOffset", 3);
+    IconOffset = IniInt("Controller", "ControllerIconOffset", 3);
     if (IconOffset < -32 || IconOffset > 31) IconOffset = 3;
 
     static const unsigned char AllocStart[] = { 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00 };   /* sub esp,0x80 */

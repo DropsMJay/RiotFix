@@ -21,7 +21,7 @@
  * Raw input and HIDAPI cover every controller worth having, DualSense included. */
 
 #include "RiotSdl.h"
-#include "RiotTiming.h"
+#include "RiotSystem.h"
 
 /* The handful of SDL functions this milestone needs. SDL3 returns bool from the calls that used to return 0 on
    success in SDL2, so the result of SDL_Init reads the other way round from what SDL2 habits expect. */

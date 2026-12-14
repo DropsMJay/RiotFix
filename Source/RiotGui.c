@@ -1,11 +1,12 @@
 /*
  * RiotGui - RiotFix's own window, drawn with Dear ImGui over the game
  *
- * DRAFT (not compiled, not tried in play). Docs/ImGui.md has the design, what is known and what is not.
+ * Brought back in 0.6.61a from Parked/Gui (the window drew in play in 0.6.28n; what is new since then - the live settings,
+ * the reload of RiotFix.ini - is not tried). Docs/ImGui.md has the design, what is known and what is not.
  *
- * What it does: [Gui] Enable=1 asks RiotDevice for the device. When the game makes it, Dear ImGui is started with the
+ * What it does: [Debug] iGuiWindow=1 asks RiotDevice for the device. When the game makes it, Dear ImGui is started with the
  * device and the game's window, and the window procedure is replaced by one that (a) opens and shuts the window on
- * the key of [Gui] Key and (b) hands every message to Dear ImGui first. In front of each Present, while the window is
+ * the key of [Debug] iGuiKey and (b) hands every message to Dear ImGui first. In front of each Present, while the window is
  * open, the bridge draws one frame. Nothing is drawn, and nothing but a key test is done, while it is shut.
  *
  * Input: the mouse and the keyboard are taken from the game's DirectInput reads (RiotInput calls RiotGuiMouse and
@@ -20,10 +21,11 @@
 #include "RiotGuiBridge.h"
 #include "RiotInput.h"
 #include "RiotSettings.h"
+#include "RiotLive.h"
 #include <stdio.h>
 
 static volatile int Open;
-static int Ready, Hotkey, Unicode;
+static int Ready, Hotkey, ReloadKey, Unicode;
 static WNDPROC GameWindowProc;
 static RiotGuiStatus Status;
 enum { MostModes = 128 };
@@ -48,11 +50,39 @@ static int ActionSaveDisplay(int Windowed, int Width, int Height) {
 
 static void ActionSetShowFps(int Show) {
     Status.ShowFps = Show;
-    IniWriteInt("Gui", "ShowFps", Show);
+    IniWriteInt("Debug", "GuiShowFps", Show);
 }
-static const RiotGuiActions Actions = { ActionSaveDisplay, ActionSetShowFps };
+
+static void ActionSetShowGraph(int Show) {
+    Status.ShowGraph = Show;
+    IniWriteInt("Debug", "GuiShowGraph", Show);
+}
+
+static char ReloadMessage[160];
+static void ActionReload(void) {
+    const int Found = RiotLiveReload();
+    snprintf(ReloadMessage, sizeof ReloadMessage, "RiotFix.ini read again: %d of %d live settings have a line in it. The others are read when the game starts.", Found, RiotLiveCount());
+    Status.Message = ReloadMessage;
+}
+static char SaveIniMessage[160];
+static void ActionSaveIni(void) {
+    const int Written = RiotLiveSave();
+    snprintf(SaveIniMessage, sizeof SaveIniMessage, Written == RiotLiveCount() ? "Saved %d live settings into RiotFix.ini (a copy of the old file is RiotFix.ini.bak)."
+                                                  : "Only %d of %d live settings could be saved. RiotFix.log says why.", Written, RiotLiveCount());
+    Status.Message = SaveIniMessage;
+}
+static char PresetMessage[320];
+static void ActionApplyPreset(int Index) {
+    RiotPresetApply(Index, PresetMessage, sizeof PresetMessage);
+    Status.Message = PresetMessage;
+}
+static const RiotGuiActions Actions = { ActionSaveDisplay, ActionSetShowFps, ActionSetShowGraph, ActionReload, ActionSaveIni, RiotPresetCount, RiotPresetName, RiotPresetNote, ActionApplyPreset };
 
 static LRESULT CALLBACK GuiWindowProc(HWND Handle, UINT Message, WPARAM WParam, LPARAM LParam) {
+    if (ReloadKey > 0 && Message == WM_KEYDOWN && WParam == (WPARAM)ReloadKey && !(LParam & 0x40000000)) {   /* works with the window shut as well */
+        ActionReload();
+        return 0;
+    }
     if (Message == WM_KEYDOWN && WParam == (WPARAM)Hotkey && !(LParam & 0x40000000)) {   /* bit 30: a repeat */
         Open = !Open;
         Log("Gui: %s", Open ? "opened" : "closed");
@@ -89,24 +119,26 @@ static void GuiCreated(void *Device, HWND Handle) {
 static void GuiBeforeReset(void *Device) { (void)Device; if (Ready) RiotGuiBridgeBeforeReset(); }
 static void GuiAfterReset(void *Device, long Result) { (void)Device; if (Ready) RiotGuiBridgeAfterReset(Result >= 0); }
 static void GuiBeforePresent(void *Device) {
-    if (!Ready || (!Open && !Status.ShowFps)) return;
+    if (!Ready || (!Open && !Status.ShowFps && !Status.ShowGraph)) return;
     RiotGuiBridgeFrame(Device, &Status, &Actions, Open);
     Status.JustOpened = 0;
 }
 
 void RiotGuiApply(void) {
-    if (CurrentGame == GameUnknown || !IniInt("Gui", "Enable", 0)) return;
+    if (CurrentGame == GameUnknown || !IniInt("Debug", "GuiWindow", 0)) return;
     if (!RiotGuiBridgeAvailable()) {
         Log("Gui: this build has no Dear ImGui (Vendor/imgui was not there when it was built), so there is no window");
         return;
     }
-    Hotkey = IniInt("Gui", "Key", VK_INSERT);
+    Hotkey = IniInt("Debug", "GuiKey", VK_INSERT);
+    ReloadKey = IniInt("Debug", "GuiReloadKey", 119);   /* F8; 0 = no key, only the button */
     RiotInputWatchForGui();
     Status.Version = RiotFixVersion;
     Status.Game = GameName(CurrentGame);
-    Status.ShowFps = IniInt("Gui", "ShowFps", 0) != 0;
-    static const RiotDeviceHooks Hooks = { GuiCreated, GuiBeforeReset, GuiAfterReset, GuiBeforePresent };
-    if (RiotDeviceWatch(&Hooks)) Log("Gui ([Gui] Enable): waiting for the device");
+    Status.ShowFps = IniInt("Debug", "GuiShowFps", 0) != 0;
+    Status.ShowGraph = IniInt("Debug", "GuiShowGraph", 0) != 0;
+    static const RiotDeviceHooks Hooks = { .Created = GuiCreated, .BeforeReset = GuiBeforeReset, .AfterReset = GuiAfterReset, .BeforePresent = GuiBeforePresent };
+    if (RiotDeviceWatch(&Hooks)) Log("Gui ([Debug] iGuiWindow): waiting for the device; window key 0x%X, reload key 0x%X", Hotkey, ReloadKey);
 }
 
 int RiotGuiIsOpen(void) { return Open; }

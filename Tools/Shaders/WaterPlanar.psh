@@ -1,0 +1,92 @@
+ps_2_x
+; The water's planar reflection (0.6.62q, written by hand; see Source/RiotWaterPlanar.h). The scene drawn again, mirrored about the water's plane, is in s0 (a render target the size of the screen);
+; the water pixel reads it at its own place on the screen, times a Fresnel term, a strength, and whether the water pixel is in front of the scene (s1 = the INTZ depth).
+; c0 = (A, B, -1e-7, 1); c1 = (1 / Sx, 1 / Sy, 0, 0); c2 = the plane's normal in view space (x right, y up, z forward); c3 = (0, 1 / softness, strength, F0); c6 = (0.5, -0.5, 0.5, 0.5).
+; 0.6.62u, the ripple: four waves, each (frequency along the view-space x, along z, phase, 0) in c7 to c10 (the phase moves with time), c11 = (amplitude, -0.25, 0, 0). A wave is t (1 - t) of the fractional part t
+; of x fx + z fz + phase (no sine: it is a bump from 0 to 0.25); two of them move the reading point of the mirrored scene sideways, two up and down, by an amount that shrinks with the distance (amplitude / w).
+; The waves are laid on the view-space point (the ray times the pixel's w), so they keep their size against the water's perspective but slide with the camera.
+; The same rules as WaterReflection.psh: no instruction reads two constant registers, swizzles are the identity or one component, negation only in add, and every texld coordinate is written in all four components first.
+dcl t0
+dcl_2d s0                         ; the mirrored scene
+dcl_2d s1                         ; the INTZ depth
+mov r7, c0                        ; the texld coordinate: all four components written first
+rcp r0.w, t0.w
+mul r1.x, t0.x, r0.w
+mul r1.y, t0.y, r0.w              ; r1 = the water pixel's position on the screen, -1 to 1
+mov r9, c1
+mul r2.x, r1.x, r9.x
+mul r2.y, r1.y, r9.y
+mov r2.z, c0.w                    ; r2 = the view ray (x right, y up, z forward = 1)
+mul r3.xyz, r2, t0.w              ; r3 = the water pixel's point in view space (for the ripple)
+mov r11, c2                       ; the plane's normal
+dp3 r10.x, r2, r11                ; ray . normal: negative when the water is looked at from above
+dp3 r0.x, r2, r2
+rsq r10.z, r0.x                   ; 1 / the ray's length
+mul r0.x, r10.x, r10.z            ; -cos of the angle to the normal
+add_sat r0.x, r0.x, c0.w          ; 1 - cos: 0 looking straight down, 1 along the water
+mul r0.y, r0.x, r0.x
+mul r0.y, r0.y, r0.y
+mul r0.x, r0.y, r0.x              ; (1 - cos) to the 5th
+mov r8, c3
+mov r11, c0
+add r5.x, r11.w, -r8.w            ; 1 - F0
+mad r6.w, r0.x, r5.x, r8.w        ; Fresnel: F0 + (1 - F0) (1 - cos)^5
+mov r9, c6                        ; (0.5, -0.5, 0.5, 0.5)
+mad r7.x, r1.x, r9.x, r9.w        ; u = 0.5 + 0.5 x
+mad r7.y, r1.y, r9.y, r9.w        ; v = 0.5 - 0.5 y
+texld r4, r7, s1                  ; the scene's depth under the water pixel
+add r4.x, r4.x, -r11.x
+min r4.x, r4.x, r11.z             ; a depth of exactly A (the sky) must not turn the division the wrong way round
+rcp r4.x, r4.x
+mul r0.x, r4.x, r11.y             ; w = B / (d - A)
+add r0.y, r0.x, -t0.w             ; the scene's depth minus the water's: negative when something is in front of the water
+mov r2.y, c3.y
+mad r10.y, r0.y, r2.y, r11.w
+mul_sat r10.y, r10.y, r11.w       ; 1 when nothing is in front, 0 from one softness in front
+mov r5, c0                        ; the coordinate of the last texld: all four components written first
+mov r14, c7
+mul r12.x, r3.x, r14.x
+mad r12.x, r3.z, r14.y, r12.x
+add r12.x, r12.x, r14.z
+frc r12.x, r12.x
+add r13.x, r11.w, -r12.x
+mul r12.x, r12.x, r13.x           ; wave 1
+mov r14, c8
+mul r12.y, r3.x, r14.x
+mad r12.y, r3.z, r14.y, r12.y
+add r12.y, r12.y, r14.z
+frc r12.y, r12.y
+add r13.x, r11.w, -r12.y
+mul r12.y, r12.y, r13.x           ; wave 2
+mov r14, c9
+mul r12.z, r3.x, r14.x
+mad r12.z, r3.z, r14.y, r12.z
+add r12.z, r12.z, r14.z
+frc r12.z, r12.z
+add r13.x, r11.w, -r12.z
+mul r12.z, r12.z, r13.x           ; wave 3
+mov r14, c10
+mul r12.w, r3.x, r14.x
+mad r12.w, r3.z, r14.y, r12.w
+add r12.w, r12.w, r14.z
+frc r12.w, r12.w
+add r13.x, r11.w, -r12.w
+mul r12.w, r12.w, r13.x           ; wave 4
+add r13.x, r12.x, r12.y
+add r13.y, r12.z, r12.w
+mov r14, c11
+add r13.x, r13.x, r14.y
+add r13.y, r13.y, r14.y           ; the waves, centred on 0
+rcp r13.z, t0.w
+mul r13.z, r13.z, r14.x           ; amplitude / w
+mul r13.x, r13.x, r13.z
+mul r13.y, r13.y, r13.z
+add r5.x, r7.x, r13.x
+add r5.y, r7.y, r13.y             ; the reading point of the mirrored scene, moved by the ripple
+texld r0, r5, s0                  ; the mirrored scene at the water pixel
+mul r0.xyz, r0, r6.w
+mov r2.z, c3.z
+mul r0.xyz, r0, r2.z
+mul r0.xyz, r0, r10.y
+mov r0.w, r11.w
+mov oC0, r0

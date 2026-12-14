@@ -1,7 +1,7 @@
 /*
  * RiotSettings - the display settings the game keeps in the registry
  *
- * DRAFT (not compiled, not tried in play). Docs/SavedSettings.md has the full picture.
+ * Compiled into every build, but only the parked GUI (Parked/Gui) calls it. Docs/SavedSettings.md has the full picture.
  *
  * Read in the game's code (SUFFERING.EXE; the user's Ghidra, 0.6.28o session):
  * - The configuration code saves one value, in HKEY_CURRENT_USER under the key text at PIH 0x58F80C
@@ -27,9 +27,9 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef struct { DWORD KeyText, FormatText, Version, Size, FlagsOffset, WidthOffset, HeightOffset, Block; } SettingsAddresses;
+typedef struct { DWORD KeyText, FormatText, Version, Size, FlagsOffset, WidthOffset, HeightOffset, Block, AntiAliasOffset; } SettingsAddresses;
 static const SettingsAddresses Addresses[GameCount] = {
-    [GamePIH] = { 0x58F80C, 0x58F7FC, 0x105, 0x184, 0xA8, 0xAC, 0xB0, 0x5C6C40 },
+    [GamePIH] = { 0x58F80C, 0x58F7FC, 0x105, 0x184, 0xA8, 0xAC, 0xB0, 0x5C6C40, 0xB8 },
     /* GameTTB: not read yet, left zero */
 };
 enum { BlobRoom = 0x400, MinimumWidth = 640, MinimumHeight = 480, LargestSize = 16384 };
@@ -122,6 +122,21 @@ void RiotSettingsLogState(const char *When) {
         Saved ? (Windowed ? "windowed" : "full screen") : "nothing valid", (unsigned long)Version, (unsigned long)Flags,
         (Flags & 1) ? "windowed" : "full screen", (unsigned long)W, (unsigned long)H);
     if (Saved) Log("Settings (%s): registry size %dx%d", When, Width, Height);
+    DWORD AntiAlias;
+    memcpy(&AntiAlias, Block + A->AntiAliasOffset, 4);
+    Log("Settings (%s): the game's anti-aliasing list index %lu (0 = none)", When, (unsigned long)AntiAlias);
+}
+
+int RiotSettingsAntiAliasIndex(void) {
+    const SettingsAddresses *const A = Where();
+    if (!A) return -1;
+    const unsigned char *const Block = (const unsigned char *)(size_t)A->Block;
+    if (IsBadReadPtr(Block, A->Size)) return -1;
+    DWORD Version, Index;
+    memcpy(&Version, Block, 4);
+    if (Version != A->Version) return -1;   /* the game has not loaded its settings yet */
+    memcpy(&Index, Block + A->AntiAliasOffset, 4);
+    return Index <= 16 ? (int)Index : -1;
 }
 
 /* ================================================================ Sizes the adapter lists */

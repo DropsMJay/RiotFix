@@ -1,0 +1,38 @@
+ps_2_0
+; Soft particles with stage 1 ADD (0.6.60b): as SoftParticle.psh, and the colour gets the sprite's diffuse colour added after the modulation (stage 1: current + diffuse, no alpha change).
+; Soft particles (0.6.56l). The game's sprite as its texture stages make it (stage 0: colour and alpha = texture x diffuse), with the alpha scaled by how far the scene
+; is behind the sprite: 0 where the scene touches the sprite's plane, 1 from one range behind it on. Reads the sprite's texture (s0) and the INTZ depth (s12, the depth in x).
+; The sprite's vertices are already on the screen (the 0.6.56k dump: x, y in pixels, z the depth, rhw 1) and its depth is the same for the four, so RiotSoftParticles.c
+; fits the screen position as a function of the texture coordinate, u and v, and hands it over as the screen's own texture coordinates (no vertex shader of ours).
+; c24 = (A, B, the sprite's view depth, 1 / range): view depth w = B / (d - A) for d = A + B / w, in the units of the game's matrices
+; c25 = the depth texture's coordinate at (u, v) = (0, 0), c26 = how it changes with u, c27 = how it changes with v (x, y of each)
+; c28 = (-1e-7, 0, 1, 0): a depth of exactly A (nothing was drawn there: the sky) must not turn the division the wrong way round
+def c28, -1.0e-7, 0.0, 1.0, 0.0
+dcl t0.xy
+dcl v0
+dcl_2d s0
+dcl_2d s12
+texld r0, t0, s0
+mul r0, r0, v0
+add r0.xyz, r0, v0
+mov r6, c25
+mov r7, c26
+mov r8, c27
+mad r2.x, t0.x, r7.x, r6.x
+mad r2.x, t0.y, r8.x, r2.x
+mad r2.y, t0.x, r7.y, r6.y
+mad r2.y, t0.y, r8.y, r2.y
+mov r2.z, c28.y
+mov r2.w, c28.y
+texld r1, r2, s12
+mov r9, c24
+add r3.x, r1.x, -r9.x
+min r3.x, r3.x, c28.x
+rcp r3.x, r3.x
+mul r3.x, r3.x, r9.y
+add r4.x, r3.x, -r9.z
+mul r4.x, r4.x, r9.w
+max r4.x, r4.x, c28.y
+min r4.x, r4.x, c28.z
+mul r0.w, r0.w, r4.x
+mov oC0, r0

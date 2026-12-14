@@ -1,0 +1,35 @@
+# Compiled output
+*.dll
+*.asi
+*.exe
+*.o
+*.obj
+*.a
+*.lib
+*.exp
+*.pdb
+
+# Packages made for testing
+*.zip
+*.7z
+*.rar
+
+# Logs and dumps from the game
+RiotFix.log
+*.log
+*.dmp
+
+# Personal test ini (the shipped inis are tracked)
+RiotFix.test.ini
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors and system files
+.vscode/
+.vs/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store

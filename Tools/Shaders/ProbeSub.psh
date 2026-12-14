@@ -1,0 +1,9 @@
+ps_2_0
+; Probe: one instruction kind, to learn which one Direct3D refuses (logged once if the fog's shaders fail).
+dcl t0.xy
+dcl_2d s0
+dcl_2d s1
+texld r0, t0, s0
+sub r1.x, r0.x, c0.x
+mov r1.yzw, r0
+mov oC0, r1

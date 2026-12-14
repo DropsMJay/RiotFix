@@ -14,7 +14,7 @@
  * Not facts: the target finder (+0x4AD20, called by the update before it reads the handle) was read as "a ray, and if
  * it hits nothing valid a search in a cone", from the shape of its decompile, whose arithmetic is garbled.
  *
- * What this does: when [Controller] AimAssist is on, waits for the library to load, checks that the test at +0x284E6
+ * What this does: when [Controller] AimAssist is on, or off (0 keeps the bit clear, and logs if it was ever found set), waits for the library to load, checks that the test at +0x284E6
  * is the one expected (which also proves the flags word is where it was measured, since the instruction names it),
  * and sets the bit. The word is looked at every frame afterwards and the bit put back if something clears it, which
  * is also written to the log, so whether anything does is learned rather than assumed.
@@ -30,7 +30,7 @@
  */
 #include "RiotCore.h"
 #include "RiotAimAssist.h"
-#include "RiotTiming.h"
+#include "RiotSystem.h"
 #include <string.h>
 
 typedef struct {
@@ -49,6 +49,7 @@ enum { TargetingBit = 0x40, MostLogged = 5 };
 
 static const AimAssistAddresses *A;
 static volatile DWORD *Flags;
+static int Wanted;   /* [Controller] iAimAssist: 1 keeps the bit on, 0 keeps it off */
 
 static void AimAssistFrame(void) {
     static int Refused, Cleared;
@@ -71,6 +72,16 @@ static void AimAssistFrame(void) {
         if (A->Other) Log("Aim assist: the second test of the bit at +0x%lX is %s", (unsigned long)A->Other,
                           BytesAre(Base + A->Other, Test, sizeof Test) ? "the one expected" : "NOT the one expected");
     }
+    if (!Wanted) {
+        /* Off means off: the bit is kept clear, and the log says whenever it was found set, which would mean the game
+         * (or something else) turns the assist on by itself - in the retail game the word was measured with it off. */
+        if (!(*Flags & TargetingBit)) return;
+        const DWORD Before = *Flags;
+        *Flags = Before & ~(DWORD)TargetingBit;
+        if (!Cleared++) Log("Aim assist: the targeting bit (0x40) was on without RiotFix and is now off (the word held 0x%lX)", (unsigned long)Before);
+        else if (Cleared <= MostLogged) Log("Aim assist: the targeting bit was on again (the word held 0x%lX); cleared again, %d time(s) so far", (unsigned long)Before, Cleared - 1);
+        return;
+    }
     if (*Flags & TargetingBit) return;
     const DWORD Before = *Flags;
     *Flags = Before | TargetingBit;
@@ -79,9 +90,10 @@ static void AimAssistFrame(void) {
 }
 
 void RiotAimAssistApply(void) {
-    if (CurrentGame == GameUnknown || !IniInt("Controller", "AimAssist", 0)) return;
+    if (CurrentGame == GameUnknown) return;
+    Wanted = IniInt("Controller", "AimAssist", 0);
     A = &Addresses[CurrentGame];
     if (!A->Flags) { Log("Aim assist: not measured for %s, so nothing was changed", GameName(CurrentGame)); return; }
     RiotTimingOnFrame(AimAssistFrame);
-    Log("Aim assist ([Controller] AimAssist): on, waiting for the level library");
+    Log("Aim assist ([Controller] AimAssist): %s, waiting for the level library", Wanted ? "on" : "off (the targeting bit is kept clear)");
 }

@@ -1,0 +1,99 @@
+; Written by Tools/MakeAO.py (0.6.58j): edit that, not this. What the constants are: see the docstring of BlurBuild.
+ps_2_x
+dcl t0.xy
+dcl_2d s0
+dcl_2d s1
+mov r4, c0
+mov r9, c0
+mov r5, c2
+mov r6, c1
+mov r3, c3
+mov r1.z, c0.w
+add r4.x, t0.x, -r5.x
+add r4.y, t0.y, -r5.y
+texld r8, r4, s0
+min r8.x, r8.x, r5.z
+add r8.x, r8.x, -c0.x
+rcp r8.x, r8.x
+mul r1.x, r8.x, c0.y
+rcp r1.y, r1.x
+mul r1.y, r1.y, r5.w
+texld r7, t0, s1
+mul r2.x, r7.x, r3.x
+mov r2.y, r3.x
+add r4.x, t0.x, r6.x
+add r4.y, t0.y, r6.y
+texld r7, r4, s1
+add r9.x, r4.x, -r5.x
+add r9.y, r4.y, -r5.y
+texld r8, r9, s0
+min r8.x, r8.x, r5.z
+add r8.x, r8.x, -c0.x
+rcp r8.x, r8.x
+mul r8.x, r8.x, c0.y
+add r10.x, r8.x, -r1.x
+max r10.y, r10.x, -r10.x
+mul r10.y, r10.y, r1.y
+add r10.y, r1.z, -r10.y
+max r10.y, r10.y, c0.z
+mul r10.y, r10.y, r3.y
+mad r2.x, r7.x, r10.y, r2.x
+add r2.y, r2.y, r10.y
+add r4.x, r4.x, r6.x
+add r4.y, r4.y, r6.y
+texld r7, r4, s1
+add r9.x, r4.x, -r5.x
+add r9.y, r4.y, -r5.y
+texld r8, r9, s0
+min r8.x, r8.x, r5.z
+add r8.x, r8.x, -c0.x
+rcp r8.x, r8.x
+mul r8.x, r8.x, c0.y
+add r10.x, r8.x, -r1.x
+max r10.y, r10.x, -r10.x
+mul r10.y, r10.y, r1.y
+add r10.y, r1.z, -r10.y
+max r10.y, r10.y, c0.z
+mul r10.y, r10.y, r3.z
+mad r2.x, r7.x, r10.y, r2.x
+add r2.y, r2.y, r10.y
+add r4.x, t0.x, -r6.x
+add r4.y, t0.y, -r6.y
+texld r7, r4, s1
+add r9.x, r4.x, -r5.x
+add r9.y, r4.y, -r5.y
+texld r8, r9, s0
+min r8.x, r8.x, r5.z
+add r8.x, r8.x, -c0.x
+rcp r8.x, r8.x
+mul r8.x, r8.x, c0.y
+add r10.x, r8.x, -r1.x
+max r10.y, r10.x, -r10.x
+mul r10.y, r10.y, r1.y
+add r10.y, r1.z, -r10.y
+max r10.y, r10.y, c0.z
+mul r10.y, r10.y, r3.y
+mad r2.x, r7.x, r10.y, r2.x
+add r2.y, r2.y, r10.y
+add r4.x, r4.x, -r6.x
+add r4.y, r4.y, -r6.y
+texld r7, r4, s1
+add r9.x, r4.x, -r5.x
+add r9.y, r4.y, -r5.y
+texld r8, r9, s0
+min r8.x, r8.x, r5.z
+add r8.x, r8.x, -c0.x
+rcp r8.x, r8.x
+mul r8.x, r8.x, c0.y
+add r10.x, r8.x, -r1.x
+max r10.y, r10.x, -r10.x
+mul r10.y, r10.y, r1.y
+add r10.y, r1.z, -r10.y
+max r10.y, r10.y, c0.z
+mul r10.y, r10.y, r3.z
+mad r2.x, r7.x, r10.y, r2.x
+add r2.y, r2.y, r10.y
+rcp r2.y, r2.y
+mul r2.x, r2.x, r2.y
+mov r0, r2.x
+mov oC0, r0

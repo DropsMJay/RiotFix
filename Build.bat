@@ -39,9 +39,42 @@ if not defined Compiler (
     exit /b 1
 )
 
-set "Sources=Source\RiotFix.c Source\RiotCore.c Source\RiotMemory.c Source\RiotRendering.c Source\RiotShader.c Source\RiotSystem.c Source\RiotDisplay.c Source\RiotAccessibility.c Source\RiotAudio.c Source\RiotSdl.c Source\RiotInput.c Source\RiotPad.c Source\RiotTexture.c Source\RiotTextureFormat.c Source\RiotModel.c Source\RiotDevice.c Source\RiotSettings.c Source\RiotAimAssist.c Source\RiotFog.c Source\RiotAntiAlias.c Source\RiotVertexShader.c Source\RiotLightTrace.c Source\RiotPixelLight.c Source\RiotLightShader.c Source\RiotFlashlightShadow.c Source\RiotPixelShaderData.c Source\RiotButtons.c Source\RiotButtonAtlas.c Source\RiotDiagnostics.c"
+set "Sources=Source\RiotFix.c Source\RiotCore.c Source\RiotMemory.c Source\RiotRendering.c Source\RiotShader.c Source\RiotSystem.c Source\RiotDisplay.c Source\RiotAccessibility.c Source\RiotAudio.c Source\RiotSdl.c Source\RiotInput.c Source\RiotPad.c Source\RiotTexture.c Source\RiotTextureFormat.c Source\RiotModel.c Source\RiotDevice.c Source\RiotSettings.c Source\RiotAimAssist.c Source\RiotFog.c Source\RiotBloom.c Source\RiotDepth.c Source\RiotDrawCensus.c Source\RiotVolumeFog.c Source\RiotAmbientOcclusion.c Source\RiotSoftParticles.c Source\RiotWaterReflection.c Source\RiotWaterPlanar.c Source\RiotAntiAlias.c Source\RiotAnisotropic.c Source\RiotVertexShader.c Source\RiotLightTrace.c Source\RiotPixelLight.c Source\RiotLightShader.c Source\RiotFlashlightShadow.c Source\RiotPixelShaderData.c Source\RiotButtons.c Source\RiotButtonAtlas.c Source\RiotDiagnostics.c Source\RiotLive.c Source\RiotGui.c Source\RiotHitch.c"
 
-rem The C sources are compiled as C by the C compiler, one object each, then everything is linked.
+rem Dear ImGui is optional. With Vendor\imgui in place (Docs\ImGui.md says which release and where from) the window is
+rem built in; without it RiotGuiStub.c stands in and [Debug] iGuiWindow=1 only writes a line to the log.
+set "Imgui=Vendor\imgui"
+set "Objects="
+set "Extra="
+set "Gui=without Dear ImGui (no %Imgui%)"
+set "Linker=%Compiler%"
+if exist "%Imgui%\imgui.cpp" (
+    rem Dear ImGui is C++: its objects are made with the C++ driver of the same compiler, and the DLL is linked with
+    rem that driver, which brings the C++ runtime along (statically). Objects in Build\imgui are made once; delete
+    rem the folder to make them again.
+    if not defined Cxx set "Cxx=%Compiler:gcc=g++%"
+    set "Gui=with Dear ImGui"
+    set "Linker=!Cxx!"
+    set "Extra=-static -ldwmapi -lgdi32 -limm32"
+    if not exist Build\imgui mkdir Build\imgui
+    for %%S in (%Imgui%\imgui.cpp %Imgui%\imgui_draw.cpp %Imgui%\imgui_tables.cpp %Imgui%\imgui_widgets.cpp %Imgui%\backends\imgui_impl_dx9.cpp %Imgui%\backends\imgui_impl_win32.cpp) do (
+        if not exist "Build\imgui\%%~nS.o" (
+            !Cxx! -O2 -fno-exceptions -fno-rtti -DIMGUI_IMPL_WIN32_DISABLE_GAMEPAD -I%Imgui% -I%Imgui%\backends -c "%%S" -o "Build\imgui\%%~nS.o"
+            if errorlevel 1 goto Failed
+        )
+        set "Objects=!Objects! Build\imgui\%%~nS.o"
+    )
+    rem The bridge is ours, so it is always made again.
+    !Cxx! -O2 -fno-exceptions -fno-rtti -DIMGUI_IMPL_WIN32_DISABLE_GAMEPAD -I%Imgui% -I%Imgui%\backends -c Source\RiotGuiBridge.cpp -o Build\imgui\RiotGuiBridge.o
+    if errorlevel 1 goto Failed
+    set "Objects=!Objects! Build\imgui\RiotGuiBridge.o"
+) else (
+    %Compiler% -O2 -Wall -Wextra -c Source\RiotGuiStub.c -o Build\RiotGuiStub.o
+    if errorlevel 1 goto Failed
+    set "Objects=Build\RiotGuiStub.o"
+)
+
+rem The C sources are compiled as C by the C compiler, one object each, then everything is linked by %Linker%.
 if not exist Build\obj mkdir Build\obj
 set "CObjects="
 for %%S in (%Sources%) do (
@@ -49,10 +82,11 @@ for %%S in (%Sources%) do (
     if errorlevel 1 goto Failed
     set "CObjects=!CObjects! Build\obj\%%~nS.o"
 )
-%Compiler% -shared %Strip% -static-libgcc -o Build\dinput8.dll !CObjects! Source\dinput8.def -lole32 -luuid
+!Linker! -shared %Strip% -static-libgcc -o Build\dinput8.dll !CObjects! !Objects! Source\dinput8.def -lole32 -luuid %Extra%
 if errorlevel 1 goto Failed
 
 copy /y Build\dinput8.dll Build\RiotFix.asi >nul
+if exist Presets xcopy /y /i /q Presets Build\Presets >nul
 
 rem The launcher is a separate program, built from its own folder (the shell script says why it is 32-bit). Its
 rem manifest is a resource made by windres, which sits beside the compiler.
@@ -74,7 +108,7 @@ if errorlevel 1 (
 )
 %Compiler% -mwindows -municode %Strip% -static-libgcc -o Build\RiotFixLauncher.exe !LauncherObjects! -lcomctl32 -lcomdlg32 -luxtheme -lshell32 -luser32 -lgdi32
 if errorlevel 1 goto Failed
-echo Built RiotFix %Stamp% with %Compiler%  --^>  Build\dinput8.dll, Build\RiotFix.asi and Build\RiotFixLauncher.exe
+echo Built RiotFix %Stamp% with %Compiler%, %Gui%  --^>  Build\dinput8.dll, Build\RiotFix.asi and Build\RiotFixLauncher.exe
 endlocal
 exit /b 0
 

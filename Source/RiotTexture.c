@@ -2,8 +2,8 @@
  * RiotTexture - the game's texture loading
  *
  * Two things ride on one hook on the texture reader:
- *  - [Textures] LogLoads: writes down what the game loads (resource id, size, header). Changes nothing.
- *  - [Textures] LooseFiles: a texture the game is about to read is replaced by a .dds from the mods folder, when
+ *  - [Modding] LogLoadedFiles: writes down what the game loads (resource id, size, header). Changes nothing.
+ *  - [Modding] ModLoader: a texture the game is about to read is replaced by a .dds from the mods folder, when
  *    there is one for it. No game file is touched.
  *
  * Facts (read from the executable and measured in the running game, first game):
@@ -21,7 +21,7 @@
  *   128x128, 8 bpp, alpha 4, flags 0x500020A, type 3 (DXT5). The size comes from the stream, and every draw divides
  *   by the size the object holds, so a texture of another size than the original works.
  * Hypotheses (not proven): what the alpha bits do inside the engine; whether the rows are stored upside down (the
- *   editor's documentation says so) - [Textures] FlipRows is that question put to the game.
+ *   editor's documentation says so) - [Modding] FlipTextures is that question put to the game.
  *
  * Replacement. The hook looks the id up in the files found in mods\...\<package>_<resource>.dds when the game
  * starts (the folder's name is for people: mods\interface.tdu\5_0457.dds; only the file name counts). For a match it
@@ -298,9 +298,9 @@ void RiotTextureProvide(unsigned long Id, const TextureImage *Image, const char 
 void RiotTextureApply(void) {
     if (CurrentGame == GameUnknown) return;
     const TextureAddresses *A = &Addresses[CurrentGame];
-    LogLoads = IniInt("Textures", "LogLoads", 0);
-    LooseFiles = IniInt("Textures", "LooseFiles", 1);
-    FlipRows = IniInt("Textures", "FlipRows", 1);
+    LogLoads = IniInt("Modding", "LogLoadedFiles", 0);
+    LooseFiles = IniInt("Modding", "ModLoader", 1);
+    FlipRows = IniInt("Modding", "FlipTextures", 1);
     if (!A->Registration) { if (LogLoads || LooseFiles) Log("Textures: not available for this game yet"); return; }
     InitializeCriticalSection(&LooseLock);
     if (LooseFiles) {

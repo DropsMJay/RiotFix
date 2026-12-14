@@ -1,7 +1,7 @@
 /*
  * RiotDevice - the game's Direct3D 9 device, watched
  *
- * DRAFT (not compiled, not tried in play). One place that owns the hooks on the device, so that a module that needs
+ * In use in every build. One place that owns the hooks on the device, so that a module that needs
  * to know when the device is made, reset or presented asks here instead of patching vtables of its own.
  *
  * Licence: MIT
@@ -17,6 +17,10 @@ typedef struct {
     void (*BeforeReset)(void *Device);                   /* before IDirect3DDevice9::Reset */
     void (*AfterReset)(void *Device, long Result);       /* after it, with its HRESULT */
     void (*BeforePresent)(void *Device);                 /* before IDirect3DDevice9::Present */
+    /* Before IDirect3D9::CreateDevice and before IDirect3DDevice9::Reset, with the D3DPRESENT_PARAMETERS the game
+     * built, which it may change. Direct3D is the IDirect3D9, Adapter and Type are the ones of the device. If the call
+     * then fails, the parameters are put back as the game made them and it is tried once more. */
+    void (*ChangeParameters)(void *Direct3D, unsigned Adapter, unsigned long Type, void *Parameters);
 } RiotDeviceHooks;
 
 /* Registers a set of callbacks and, the first time, puts the hooks in. Returns 1 when they are in place (or were),

@@ -8,7 +8,7 @@
 
 #include "RiotTextureFormat.h"
 
-/* Reads [Textures] from RiotFix.ini and hooks the texture reader of CurrentGame. */
+/* Reads [Modding] from RiotFix.ini and hooks the texture reader of CurrentGame. */
 void RiotTextureApply(void);
 
 /* A texture RiotFix carries itself (blocks top row first, as in a .dds) is what the game reads for resource Id, unless a

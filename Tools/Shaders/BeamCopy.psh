@@ -1,0 +1,9 @@
+; The flashlight's beam, from the half-size picture to the scene, without the filter (0.6.57d): the fall-back where Direct3D refuses BeamBlur.psh. One read of the half-size picture (the sampler's
+; bilinear filter grows it), times the gain. s0 = the half-size beam picture, c9 = the gain; the other constants BeamBlur.psh takes are set and not read.
+ps_2_x
+dcl t0.xy
+dcl_2d s0
+texld r0, t0, s0
+mov r1, c9
+mul r0, r0, r1
+mov oC0, r0

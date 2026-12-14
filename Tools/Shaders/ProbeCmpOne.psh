@@ -1,0 +1,9 @@
+ps_2_0
+; Probe: cmp with temporaries only.
+dcl t0.xy
+dcl_2d s0
+dcl_2d s1
+texld r0, t0, s0
+cmp r1.x, r0.x, r0.y, r0.z
+mov r1.yzw, r0
+mov oC0, r1

@@ -16,49 +16,15 @@
  * Licence: MIT
  */
 #include "RiotCore.h"
-#include "RiotTiming.h"
+#include "RiotSystem.h"
 #include "RiotShader.h"
 #include <string.h>
 
 /* ================================================================ Where these settings are read from
- * [Shader] is their home. They began life in [Display], because the first of them arrived as one more display
- * switch, and an .ini written before this release still has them there - so each one is looked for in [Shader]
- * first and in [Display] only if [Shader] does not answer. Nobody's file is broken by the move, and the log
- * says once that the old section is still in use, which is the only hint anyone needs to tidy it.
- *
- * "Does not answer" has to mean absent rather than empty or zero, so the integer reader asks twice with two
- * different defaults: a key that is really there gives the same number both times. */
-static int OldSectionSeen;
-
-static void NoteOldSection(const char *Key) {
-    if (OldSectionSeen) return;
-    OldSectionSeen = 1;
-    Log("Shader: reading %s from the old [Display] section. These settings now live in [Shader]; [Display] "
-        "still works and will keep working.", Key);
-}
-
-static int ShaderInt(const char *Key, int Default) {
-    if (IniInt("Shader", Key, 0) == IniInt("Shader", Key, 1)) return IniInt("Shader", Key, 0);
-    if (IniInt("Display", Key, 0) != IniInt("Display", Key, 1)) return Default;
-    NoteOldSection(Key);
-    return IniInt("Display", Key, Default);
-}
-
-static float ShaderFloat(const char *Key, float Default) {
-    const float Wanted = IniFloat("Shader", Key, -1.0e30f);
-    if (Wanted != -1.0e30f) return Wanted;
-    const float Old = IniFloat("Display", Key, -1.0e30f);
-    if (Old == -1.0e30f) return Default;
-    NoteOldSection(Key);
-    return Old;
-}
-
-static void ShaderString(const char *Key, char *Out, DWORD Room) {
-    GetPrivateProfileStringA("Shader", Key, "", Out, Room, IniPath);
-    if (Out[0]) return;
-    GetPrivateProfileStringA("Display", Key, "", Out, Room, IniPath);
-    if (Out[0]) NoteOldSection(Key);
-}
+ * All of them live in [Shader]. */
+static int ShaderInt(const char *Key, int Default) { return IniInt("Shader", Key, Default); }
+static float ShaderFloat(const char *Key, float Default) { return IniFloat("Shader", Key, Default); }
+static void ShaderString(const char *Key, char *Out, DWORD Room) { IniText("Shader", Key, "", Out, Room); }
 
 /* ================================================================ Black and white (PIH)
  * The engine draws the whole frame through a black-and-white pixel shader when one field is set, and that path

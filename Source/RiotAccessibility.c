@@ -1,7 +1,7 @@
 /*
  * RiotAccessibility - interface size and text outline
  *
- * Interface size ([Accessibility] InterfaceScale): during play every HUD element (and its text) grows around a point
+ * Interface size ([Interface] InterfaceScale): during play every HUD element (and its text) grows around a point
  * of the screen chosen from where the element is: horizontally the side it is anchored to (left edge, centre, right
  * edge), vertically the third of the screen its centre is in (top edge, middle, bottom edge). The crosshair stays in
  * the middle and the corner elements grow away from their corners. Menus keep their size. RiotDisplay applies this to
@@ -15,7 +15,7 @@
  * screen height / 480 times InterfaceScale; it grows around its hotspot, and in the 4:3 menu box the point moves with
  * the box and the cursor keeps its proportions (RiotDisplay leaves the cursor's quad alone).
  *
- * Text outline ([Accessibility] Outline): the game draws a shadow, the same string in black 2 pixels off, through one
+ * Text outline ([Interface] FontOutline): the game draws a shadow, the same string in black 2 pixels off, through one
  * call (PIH Suffering.rfl+0x6AA61, TTB SufferingTTB.rfl+0x12E56D, colours alpha << 24) followed by the text itself
  * (PIH +0x6AADF, TTB +0x12E5FC). The shadow call is held back; when the text comes, the string is drawn eight times
  * around it in the outline colour (with the shadow's alpha), then the shadow if kept, then the text.
@@ -77,7 +77,7 @@ static int TextOutline, TextOutlineShadow, TextOutlineAll;
 static float TextOutlineSize = 2.0f;
 static DWORD TextOutlineColour;
 static TextCall PendingShadow; static DWORD PendingShadowColours[4]; static int HasPendingShadow;
-/* [Accessibility] OutlineSkipFonts: resource ids of fonts drawn without an outline. A font is a resource like the
+/* [Interface] OutlineSkipFonts: resource ids of fonts drawn without an outline. A font is a resource like the
    textures; its id is at +4 (the resource release, PIH 0x466660, passes [this + 4] to the manager; the TTB text leaf
    0x43F7A0 gets the font from the manager by id). LogHud logs the id of every font with its first string. Font
    00050003 (Interface package, 5_0003) is the menus' hand-drawn font in both games; 00050002 is the HUD's. */
@@ -240,9 +240,9 @@ static int HookCursor(void) {
 void RiotAccessibilityRead(void) {
     if (CurrentGame == GameUnknown) return;
     A = &Addresses[CurrentGame];
-    InterfaceScale = IniFloat("Accessibility", "InterfaceScale", 1.0f);
+    InterfaceScale = IniFloat("Interface", "InterfaceScale", 1.0f);
     if (!(InterfaceScale >= 0.5f && InterfaceScale <= 3.0f)) {
-        Log("Accessibility.InterfaceScale=%g is invalid (use 0.5 to 3)", InterfaceScale);
+        Log("Interface.InterfaceScale=%g is invalid (use 0.5 to 3)", InterfaceScale);
         InterfaceScale = 1.0f;
     }
     if (InterfaceScale != 1.0f) Log("Interface size x%g (HUD and mouse cursor)", InterfaceScale);
@@ -343,20 +343,20 @@ void RiotAccessibilityApply(void) {
     A = &Addresses[CurrentGame];
     LogFonts = IniInt("Debug", "LogFonts", 0);
 
-    if (IniInt("Accessibility", "Outline", 1)) {
-        TextOutlineSize = IniFloat("Accessibility", "OutlineSize", 2.0f);
-        if (!(TextOutlineSize > 0.0f && TextOutlineSize <= 8.0f)) { Log("Accessibility.OutlineSize=%g is invalid (use 0.5 to 8)", TextOutlineSize); TextOutlineSize = 2.0f; }
-        char Colour[32]; GetPrivateProfileStringA("Accessibility", "OutlineColor", "000000", Colour, sizeof Colour, IniPath);
+    if (IniInt("Interface", "FontOutline", 1)) {
+        TextOutlineSize = IniFloat("Interface", "FontThickness", 2.0f);
+        if (!(TextOutlineSize > 0.0f && TextOutlineSize <= 8.0f)) { Log("Interface.FontThickness=%g is invalid (use 0.5 to 8)", TextOutlineSize); TextOutlineSize = 2.0f; }
+        char Colour[32]; IniText("Interface", "OutlineColor", "000000", Colour, sizeof Colour);
         TextOutlineColour = strtoul(Colour, NULL, 16) & 0xFFFFFF;   /* RRGGBB */
-        TextOutlineShadow = IniInt("Accessibility", "OutlineShadow", 0);
-        TextOutlineAll = IniInt("Accessibility", "OutlineAll", 1);
-        char Fonts[256]; GetPrivateProfileStringA("Accessibility", "OutlineSkipFonts", "00050003", Fonts, sizeof Fonts, IniPath);
+        TextOutlineShadow = IniInt("Interface", "OutlineShadow", 0);
+        TextOutlineAll = IniInt("Interface", "OutlineAll", 1);
+        char Fonts[256]; IniText("Interface", "OutlineSkipFonts", "00050003", Fonts, sizeof Fonts);
         for (char *Next = Fonts; *Next && SkipFontCount < 16;) {
             char *End; DWORD Id = strtoul(Next, &End, 16);
             if (End == Next) { Next++; continue; }
             SkipFonts[SkipFontCount++] = Id; Next = End;
         }
-        if (SkipFontCount) Log("Text outline skips %d font(s) ([Accessibility] OutlineSkipFonts)", SkipFontCount);
+        if (SkipFontCount) Log("Text outline skips %d font(s) ([Interface] OutlineSkipFonts)", SkipFontCount);
         TextOutline = RiotTextHook();
         Log("Text outline (%g px at 1080p, colour %06lX, shadow %s, %s): %s", TextOutlineSize, (unsigned long)TextOutlineColour,
             TextOutlineShadow ? "kept" : "replaced", TextOutlineAll ? "all text" : "text with a shadow only", TextOutline ? "ok" : "FAILED (unexpected vtable)");

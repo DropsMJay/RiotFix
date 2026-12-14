@@ -29,9 +29,10 @@
  */
 #include "RiotCore.h"
 #include "RiotInput.h"
-#include "RiotTiming.h"
+#include "RiotSystem.h"
 #include "RiotSdl.h"
 #include "RiotPad.h"
+#include "RiotGui.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -59,15 +60,21 @@ typedef struct {
     /* The device array: the engine's own list of input devices, entries of 0x28 bytes (both games), the first field
      * the device object. Two entries in each game, the keyboard then the mouse. Docs/PadPort.md section 1. */
     DWORD DeviceArray; int DeviceCount;
+    /* The press counter, the manager's other query: (set, action, edge) answers in eax how many times the action's
+     * inputs went from up to down (edge 1) over the device's last samples. The screens read their buttons through it
+     * - the menu loop over actions 0x3E9..0x403 and the weapon cycling in The Suffering - never through the query
+     * above. PIH vtable +0xAC (0x40D380); TTB not measured yet, 0 leaves it alone. */
+    int CountSlot; DWORD CountQuery;
 } InputAddresses;
 
 static const InputAddresses Addresses[GameCount] = {
-    [GamePIH] = { 0x58D298, 0x4100C0, 0x58CB38, 40, 0x40C330, { 0x50078, 0x500B7 }, { { 0x08, 0x04, 0, 0 }, { 0x06, 0x04, 0, 0 } }, 0x17BF40, 0x1514A4, 0x4FEB0, 38, 0x40D1A0, 0x14, 0x5B5418, 2 },
-    [GameTTB] = { 0x5E78A0, 0x411680, 0x5E7130, 41, 0x40D810, { 0x12C77D, 0x12C7BC }, { { 0x26, 0x04, 0, 0 }, { 0x24, 0x04, 0, 0 } }, 0x1B2078, 0x18FAF0, 0x12C540, 39, 0x40E130, 0x18, 0x6156E8, 2 },
+    [GamePIH] = { 0x58D298, 0x4100C0, 0x58CB38, 40, 0x40C330, { 0x50078, 0x500B7 }, { { 0x08, 0x04, 0, 0 }, { 0x06, 0x04, 0, 0 } }, 0x17BF40, 0x1514A4, 0x4FEB0, 38, 0x40D1A0, 0x14, 0x5B5418, 2, 43, 0x40D380 },
+    [GameTTB] = { 0x5E78A0, 0x411680, 0x5E7130, 41, 0x40D810, { 0x12C77D, 0x12C7BC }, { { 0x26, 0x04, 0, 0 }, { 0x24, 0x04, 0, 0 } }, 0x1B2078, 0x18FAF0, 0x12C540, 39, 0x40E130, 0x18, 0x6156E8, 2, 0, 0 },
 };
 static const InputAddresses *A;
 
 typedef float (ThisCall *ActionFunctionType)(void *, int, int, int);
+typedef int (ThisCall *CountFunctionType)(void *, int, int, int);
 
 /* ================================================================ Actions
  *
@@ -126,8 +133,12 @@ static void CallChain(const void *Frame, char *Out, size_t Size) {
     }
 }
 
-static void ReportAction(int Set, int Action, int Mode, float Value, const void *Caller, const void *Frame) {
+static void ReportAction(int Set, int Action, int Mode, float Value, const void *Caller, const void *Frame,
+                         int Counted) {
     if (!ActionsLockMade) return;
+    const char *Kind = Counted ? "counted" : "asked";
+    (void)Kind;
+    if (Counted) Mode += 0x100;   /* the same action is asked both ways, and each way is its own question */
     EnterCriticalSection(&ActionsLock);
     ActionSeen *Found = NULL;
     for (int Index = 0; Index < ActionsSeenCount; Index++)
@@ -143,8 +154,8 @@ static void ReportAction(int Set, int Action, int Mode, float Value, const void 
            when no instruction names the action's id (a dialog's control ids look the same in a scalar search). */
         char Chain[256];
         CallChain(Frame, Chain, sizeof Chain);
-        Log("[input] action 0x%03x is asked about (set %08x, mode %d), first answer %.3f, from %p, calls: %s",
-            (unsigned)Action, (unsigned)Set, Mode, (double)Value, Caller, Chain);
+        Log("[input] action 0x%03x is %s (set %08x, mode %d), first answer %.3f, from %p, calls: %s",
+            (unsigned)Action, Counted ? "counted by the screens" : "asked about", (unsigned)Set, Mode & 0xff, (double)Value, Caller, Chain);
         return;
     }
     /* A mouse wheel notch reads 4.7 or more, nothing else does (the look axes stay under 1.1). Every different place
@@ -160,15 +171,15 @@ static void ReportAction(int Set, int Action, int Mode, float Value, const void 
         if (!Known && NotchSeenCount < 48) {
             memcpy(NotchSeen[NotchSeenCount++], Key, sizeof Key);
             Log("[input] action 0x%03x (set %08x, mode %d) reads a wheel notch (%.3f) from %p, calls: %s",
-                (unsigned)Action, (unsigned)Set, Mode, (double)Value, Caller, Chain);
+                (unsigned)Action, (unsigned)Set, Mode & 0xff, (double)Value, Caller, Chain);
         }
     }
     const float Was = Found->Value;
     if (Was == Value) { LeaveCriticalSection(&ActionsLock); return; }
     Found->Value = Value;
     LeaveCriticalSection(&ActionsLock);
-    Log("[input] action 0x%03x (set %08x, mode %d): %.3f -> %.3f",
-        (unsigned)Action, (unsigned)Set, Mode, (double)Was, (double)Value);
+    Log("[input] action 0x%03x (set %08x, mode %d, %s): %.3f -> %.3f",
+        (unsigned)Action, (unsigned)Set, Mode & 0xff, Kind, (double)Was, (double)Value);
 }
 
 /* ================================================================ Controller ([Controller] Enable)
@@ -487,9 +498,17 @@ static float ThisCall ActionQuery(void *Self, int Set, int Action, int Mode) {
         const float FromPad = PadValueFor(Action);
         if (FromPad > Value) Value = FromPad;
     }
-    if (LogActions) ReportAction(Set, Action, Mode, Value, __builtin_return_address(0), __builtin_frame_address(0));
+    if (LogActions) ReportAction(Set, Action, Mode, Value, __builtin_return_address(0), __builtin_frame_address(0), 0);
     if (LogBindings && NativePad) RiotPadWatchQuery(Set, (DWORD)Action, Mode, Value);
     return Value;
+}
+
+/* The press counter, watched and nothing else: the original answers and its answer goes straight back in eax. */
+static CountFunctionType OriginalCountQuery;
+static int ThisCall CountQuery(void *Self, int Set, int Action, int Edge) {
+    const int Count = OriginalCountQuery(Self, Set, Action, Edge);
+    if (LogActions) ReportAction(Set, Action, Edge, (float)Count, __builtin_return_address(0), __builtin_frame_address(0), 1);
+    return Count;
 }
 
 static void WatchActions(void) {
@@ -512,7 +531,7 @@ static void WatchActions(void) {
         PadInvertMoveY = IniInt("Controller", "InvertMoveY", 0);
         PadInvertLookX = IniInt("Controller", "InvertLookX", 0);
         PadInvertLookY = IniInt("Controller", "InvertLookY", 0);
-        char Wanted[64]; GetPrivateProfileStringA("Controller", "Layout", "doublestick", Wanted, sizeof Wanted, IniPath);
+        char Wanted[64]; IniText("Controller", "Layout", "doublestick", Wanted, sizeof Wanted);
         for (char *At = Wanted; *At; At++) {
             if (*At >= 'A' && *At <= 'Z') *At += 32;
             if (*At == ' ' || *At == '+' || *At == '/') { memmove(At, At + 1, strlen(At)); At--; }
@@ -529,6 +548,11 @@ static void WatchActions(void) {
     OriginalActionQuery = (ActionFunctionType)A->ActionQuery;
     Log("Action queries watched (each action once when first asked, then on every change): %s",
         ReplaceVtableSlot(A->InputVtable, A->ActionSlot, A->ActionQuery, (DWORD)ActionQuery) ? "ok" : "FAILED");
+    if (LogActions && A->CountQuery) {
+        OriginalCountQuery = (CountFunctionType)A->CountQuery;
+        Log("Press counts watched (the screens' buttons, [Debug] LogActions): %s",
+            ReplaceVtableSlot(A->InputVtable, A->CountSlot, A->CountQuery, (DWORD)CountQuery) ? "ok" : "FAILED");
+    }
 }
 
 /* ================================================================ The keyboard as the game reads it
@@ -561,8 +585,14 @@ static const GUID MouseDeviceId = { 0x6F1D2B60, 0xD5A0, 0x11CF, { 0xBF, 0xC7, 0x
 #define KeyboardRoom() (InterlockedIncrement(&KeyboardLines) <= 500)
 
 static void *MouseDevice;
+static int GuiWanted;   /* 0.6.61a: [Debug] iGuiWindow: the window may be open, so its calls are made (they do nothing while it is shut) */
 static HRESULT WINAPI KeyboardState(void *Self, DWORD Size, void *Data) {
     const HRESULT Result = OriginalGetDeviceState(Self, Size, Data);
+    /* 0.6.61a: while the RiotFix window is open it takes the mouse and the keyboard, and the game is given nothing. */
+    if (GuiWanted && SUCCEEDED(Result) && Data) {
+        if (Self == MouseDevice && Size >= 16) RiotGuiMouse((long *)Data, (unsigned char *)Data + 12, Size >= 20 ? 8 : 4);
+        else if (Self == KeyboardDevice && Size >= 256) RiotGuiKeyboard((unsigned char *)Data);
+    }
     /* The mouse shares this method (dinput8 gives every device one vtable): its buttons start at byte 12, after
      * three LONG axes, 4 of them in a DIMOUSESTATE (16 bytes) and 8 in a DIMOUSESTATE2 (20 bytes). */
     if (PadOn && Self == MouseDevice && SUCCEEDED(Result) && Data && Size >= 16) {
@@ -595,6 +625,7 @@ static HRESULT WINAPI KeyboardState(void *Self, DWORD Size, void *Data) {
 
 static HRESULT WINAPI KeyboardData(void *Self, DWORD ObjectSize, void *Data, DWORD *Count, DWORD Flags) {
     const HRESULT Result = OriginalGetDeviceData(Self, ObjectSize, Data, Count, Flags);
+    if (GuiWanted && Self == KeyboardDevice && SUCCEEDED(Result) && Count) RiotGuiKeyboardEvents((unsigned long *)Count);   /* 0.6.61a */
     if (LogKeyboard && Self == KeyboardDevice && SUCCEEDED(Result) && Data && Count) {
         static int Announced;
         if (!Announced++) Log("[keyboard] read as events: GetDeviceData, %lu-byte records, flags %lx",
@@ -632,7 +663,6 @@ static HRESULT WINAPI CreateDevice(void *Self, const GUID *Which, void **Device,
     return Result;
 }
 
-static int GuiWanted;
 void RiotInputWatchForGui(void) { GuiWanted = 1; }
 
 void RiotInputWatchDirectInput(void *DirectInput) {

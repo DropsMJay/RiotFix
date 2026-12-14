@@ -1,0 +1,10 @@
+ps_2_0
+; Probe: mad reading t0 and a temporary only (no constant).
+dcl t0.xy
+dcl_2d s0
+dcl_2d s1
+texld r0, t0, s0
+mov r2, r0
+mad r1.xy, t0.xy, r2, r2.zwzw
+mov r1.zw, r0
+mov oC0, r1

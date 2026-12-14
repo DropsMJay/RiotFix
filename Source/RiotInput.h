@@ -6,7 +6,7 @@
 #ifndef RiotInputHeader
 #define RiotInputHeader
 
-/* Reads [Mouse] and [Cursor] Direct from RiotFix.ini and applies them to CurrentGame (before RiotTimingApply). */
+/* Reads [Mouse] and [Cursor] Direct from RiotFix.ini and applies them to CurrentGame (before RiotTimingApply, which is in RiotSystem.c). */
 void RiotInputApply(void);
 
 /* Called with each IDirectInput8 the game makes (RiotFix as dinput8.dll), to watch the keyboard device. */

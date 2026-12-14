@@ -1,6 +1,9 @@
 /*
  * RiotDisplay - game window, video modes and message loops
  *
+ * This file holds two parts, in this order: the display (everything below this comment) and, after the banner
+ * "The game window", the window itself (borders, title, cursor, loss of focus; it was RiotWindow.c).
+ *
  * Facts (original GOG executables; the code is the same in both games):
  *
  * Main message loop (PIH 0x4385D0 / TTB 0x43BD10, loads PeekMessageA into esi at PIH 0x4386FE / TTB 0x43BE3E).
@@ -46,7 +49,7 @@
  *   Field of view of play: each level sets it from its Level Properties (PIH property 0x10, TTB 0x16) through the
  *   renderer (PIH slots 10 and 12, called at Suffering.rfl+0xB2364/+0xB2370, +0xB29F8/+0xB2A04 and +0xB2FAD/+0xB2FB9; TTB slots 12 and
  *   14, SufferingTTB.rfl+0x15D138/+0x15D144, +0x15DD68/+0x15DD74, +0x15E30D/+0x15E319). Slot 12 / 14 stores the
- *   default that the game restores after cutscenes and special views. With [Widescreen] FieldOfView those calls
+ *   default that the game restores after cutscenes and special views. With [Video] fTPFOV or fFPFOV set those calls
  *   get the angle that gives that many horizontal degrees: tan(h / 2) = (FrustumHalfWidth / LensConstant) *
  *   (aspect / (4 / 3)) * tan(angle / 2). TTB also sets a second angle from an object's property 0x17 (56 degrees,
  *   SufferingTTB.rfl+0x1DC80D, restored to the default at +0x16F0C): FirstPersonFieldOfView replaces it.
@@ -86,7 +89,7 @@
  */
 #include "RiotCore.h"
 #include "RiotDisplay.h"
-#include "RiotTiming.h"
+#include "RiotSystem.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -122,11 +125,11 @@ typedef struct {
     DWORD FirstPersonFieldOfViewCall;        /* .rfl offset of the return address (TTB only) */
     DWORD RendererAspect;                    /* renderer slot 41 (+0xA4): height / width ratio, thiscall, float */
     DWORD IconAspectCall, IconTangentOperand; /* .rfl offsets: return address of the 3D icon's +0xA4 call; "fmul [0.5]" */
-    /* The archive and map picture ([Widescreen] ArchiveScale): .rfl offsets of the GUI class's draw method and of
+    /* The archive and map picture ([Video] DocumentsScale): .rfl offsets of the GUI class's draw method and of
      * the entry it occupies in that class's vtable (PIH 0x10026B00 at 0x10150808, TTB 0x19ED330 at 0x1A3189C). */
     DWORD ArchiveDraw, ArchiveDrawSlot;
     DWORD Direct3DCreateSlot;                 /* the exe's import slot for d3d9!Direct3DCreate9 */
-    /* Whether a scripted sequence currently owns the view ([Widescreen] OriginalCutsceneFraming). SequenceManager is
+    /* Whether a scripted sequence currently owns the view ([Video] OriginalCutsceneFraming). SequenceManager is
      * the manager object itself (a static, not a pointer to one); CameraHeldByRun is its method that answers "does
      * any live run hold the view camera", a thiscall with no arguments returning 0 or 1; RunCountOffset is where the
      * run count sits inside the manager, read first so a call is never made against an unbuilt object. */
@@ -203,10 +206,10 @@ static int ThisCall CheckedCopyFromFrontBuffer(void *Self, void *Surface, void *
 
 /* ================================================================ Full-screen refresh rate
  * In full screen the engine asks Direct3D for the rate the mode list gave it, and on a screen that offers several
- * for the same resolution that is not always the one wanted. With [Display] RefreshRate set, RiotFix writes it into
+ * for the same resolution that is not always the one wanted. With [Video] RefreshRate set, RiotFix writes it into
  * the presentation parameters of every full-screen device the game creates or resets. Windowed modes are left
  * alone, where Direct3D takes only 0. The hook sits on the exe's own Direct3DCreate9 import slot, so it works
- * whether the game creates Direct3D itself or RiotFix does ([System] SkipDirectPlayCheck). */
+ * whether the game creates Direct3D itself or RiotFix does ([General] SkipDirectPlayCheck). */
 typedef struct {
     UINT BackBufferWidth, BackBufferHeight; DWORD BackBufferFormat; UINT BackBufferCount;
     DWORD MultiSampleType, MultiSampleQuality, SwapEffect; HWND DeviceWindow; BOOL Windowed;
@@ -214,8 +217,20 @@ typedef struct {
     UINT FullScreenRefreshRateInHz, PresentationInterval;
 } PresentParameters;
 static int RefreshRate;
+static int VSync;           /* [Video] VSync: 0 = the game's own, 1 = on (D3DPRESENT_INTERVAL_ONE), 2 = off (IMMEDIATE) */
 static void CarryRefreshRate(PresentParameters *Parameters, const char *What) {
-    if (!Parameters || Parameters->Windowed) return;
+    if (!Parameters) return;
+    if (VSync) {
+        static int Told;
+        const DWORD Interval = VSync == 1 ? 1u : 0x80000000u;
+        if (Told < 4) {
+            Told++;
+            Log("[display] %s: presentation interval 0x%08lX -> 0x%08lX (vertical sync %s)", What, (unsigned long)Parameters->PresentationInterval,
+                (unsigned long)Interval, VSync == 1 ? "on" : "off");
+        }
+        Parameters->PresentationInterval = Interval;
+    }
+    if (Parameters->Windowed || !RefreshRate) return;
     static int Logged;
     if (Logged < 4) {
         Logged++;
@@ -273,22 +288,23 @@ static int ApplyRefreshRate(void) {
 /* ================================================================ Widescreen */
 static float OriginalLensConstant, LensConstant, AppliedLensConstant;
 static int WidenCulling;
-static float PlayFieldOfView, FirstPersonFieldOfView;   /* [Widescreen] ThirdPersonFieldOfView and
-                                                           FirstPersonFieldOfView: horizontal degrees, 0 = the game's */
+static float PlayFieldOfView, FirstPersonFieldOfView;   /* [Video] fTPFOV and
+                                                           fFPFOV: horizontal degrees, 0 = the game's */
 static int WatchRendererFieldOfView(void);
 static float ReadFieldOfView(const char *Key) {
-    float Degrees = IniFloat("Widescreen", Key, 0.0f);
+    float Degrees = IniFloat("Video", Key, 0.0f);
     if (Degrees == 0.0f) return 0.0f;
-    if (!(Degrees >= 30.0f && Degrees <= 170.0f)) { Log("Widescreen.%s=%g is invalid (use 30 to 170, or 0)", Key, Degrees); return 0.0f; }
+    if (!(Degrees >= 30.0f && Degrees <= 170.0f)) { Log("Video.%s=%g is invalid (use 30 to 170, or 0)", Key, Degrees); return 0.0f; }
     return Degrees;
 }
 static float ScreenWidth = 640.0f, ScreenHeight = 480.0f, AspectDifference = 1.0f, HudOffset = 0.0f;
 static int PictureThisFrame, PictureLastFrame;   /* a full-screen picture was drawn this frame / the frame before */
 static int CurrentScreenTiles;                   /* tiles drawn by the screen being drawn now */
-static int CutsceneBarsMode = 1, WidescreenHud;   /* [Widescreen] Hud, only with Enable=1 */
+static int WidescreenOn;
+static int CutsceneBarsMode = 1, WidescreenHud;   /* [Video] OriginalHUDPos (0.6.51r: also with iWidescreen=0) */
 static volatile int CutsceneBarsSeen, InCutscene;
 
-/* Does a scripted sequence own the view right now? ([Widescreen] OriginalCutsceneFraming)
+/* Does a scripted sequence own the view right now? ([Video] OriginalCutsceneFraming)
  *
  * This used to be answered with CutsceneBarsSeen - whether the game had drawn the cutscene bars - which was wrong
  * twice over. The engine puts the bars up for any scripted camera moment, not only for a cutscene, so the lens
@@ -317,7 +333,7 @@ static int SequenceHoldsCamera(void) {
     if (!Runs) return 0;
     return ((CameraHeldFunctionType)A->CameraHeldByRun)(Manager) != 0;
 }
-static int OriginalCutsceneFraming = 1;   /* [Widescreen] OriginalCutsceneFraming */
+static int OriginalCutsceneFraming = 1;   /* [Video] OriginalCutsceneFraming */
 static int LoggedResolution, RescaleLogs;
 
 typedef void (ThisCall *SetLensFunctionType)(void *, float);
@@ -384,7 +400,6 @@ static void RescaleCameras(float Ratio) {
 /* Once per frame, before the game's frame: reads the display mode and, with the widescreen field of view on, keeps
    the lens constant in step with it. The screen size is read even with the widescreen off: the interface size and the
    cursor need it. */
-static int WidescreenOn;
 static void ArchiveFrameStart(void);
 static void DisplayFrame(void) {
     ArchiveFrameStart();
@@ -405,7 +420,7 @@ static void DisplayFrame(void) {
     AspectDifference = Aspect / (4.0f / 3.0f);
     HudOffset = (ScreenWidth - ScreenHeight * (4.0f / 3.0f)) * 0.5f;
     if (!WidescreenOn) return;
-    /* [Widescreen] OriginalCutsceneFraming: during a cutscene the lens constant goes back to the game's, so the
+    /* [Video] OriginalCutsceneFraming: during a cutscene the lens constant goes back to the game's, so the
        picture keeps the horizontal angle it was framed with; what a wide screen loses is the top and the bottom,
        where the cutscene's own black bars already are. */
     float Wanted = OriginalCutsceneFraming && InCutscene ? OriginalLensConstant : OriginalLensConstant / AspectDifference;
@@ -550,7 +565,7 @@ static int AnchorOf(float Centre) {
     return Centre < 1.0f / 3.0f ? AnchorLeft : Centre > 2.0f / 3.0f ? AnchorRight : AnchorCentre;
 }
 
-/* The interface size ([Accessibility] InterfaceScale, kept by RiotAccessibility) is applied to every HUD element and
+/* The interface size ([Interface] InterfaceScale, kept by RiotAccessibility) is applied to every HUD element and
    its text; menus are not scaled. */
 static int ForcedAnchor;   /* AnchorNone, or the anchor of a whole inventory cell being drawn (see CellFrameDraw) */
 /* Rows of inventory cells seen in the last frame: the copies the row draws while its cells slide (not through the
@@ -592,7 +607,7 @@ static int CellRowAnchor(float X, float Top, float Bottom) {
  * height alone, which is right for everything laid out in fractions of the screen, but this picture's size is in
  * pixels: dividing only its width left it 0.75 as wide as it should be on a 16:9 screen (measured: 423 pixels wide
  * with Hud=0 against 317 with Hud=1). Here the whole picture is placed at once, so its shape is kept. */
-static float ArchiveScale;              /* [Widescreen] ArchiveScale: how much of the screen height it takes. 0 = off */
+static float ArchiveScale;              /* [Video] DocumentsScale: how much of the screen height it takes. 0 = off */
 static int ArchiveDrawing;              /* inside the class's draw method */
 typedef struct { float Left, Right, Top, Bottom; int Seen; } ArchiveBox;
 static ArchiveBox ArchiveBoxes[2]; static int ArchiveBoxFrame;
@@ -740,7 +755,7 @@ static void EndMeasure(void) {
    the centre of the cell (+0x38 / +0x3C position, +0x40 / +0x44 size) falls on it, clears the depth inside the
    cell's rectangle (slot 9, +0x24) and draws. The engine's angle is the vertical one and its horizontal tangent is
    FrustumHalfWidth / lens (the screen keeps square pixels with the widescreen lens), so the icon lands off the cell,
-   and the part outside the cell is hidden by the scene's depth. With [Widescreen] FixInventoryIcons the 0.5 of Fx
+   and the part outside the cell is hidden by the scene's depth. With [Video] FixInventoryIcons the 0.5 of Fx
    becomes Kx = atan(horizontal tangent) / f, and the A returned to that call becomes 2 * atan(vertical tangent) / f,
    so both match the camera the model is drawn with. */
 typedef float (ThisCall *RendererAspectFunctionType)(void *);
@@ -751,6 +766,8 @@ static volatile LONG IconLogLines;
 static float ThisCall IconAspect(void *Renderer) {
     const float Aspect = OriginalRendererAspect(Renderer);
     if (!FixIcons || RflOffset((DWORD)__builtin_return_address(0)) != A->IconAspectCall) return Aspect;
+    /* With the widescreen off the correction is only for a screen wider than 4:3 (0.6.52d); on a 4:3 screen the game's own placement is left alone. */
+    if (!WidescreenOn && !(AspectDifference > 1.001f)) return Aspect;
     /* The angle the cell has just set: lens = LensConstant / tan(f / 2) for the current camera. */
     const char *R = (const char *)Renderer;
     const DWORD Base = *(const DWORD *)(R + 0x40); const int Index = *(const int *)(R + 0x4C);
@@ -836,7 +853,7 @@ static void IconFrame(void) {
 }
 
 /* ================================================================ Map zoom limit
-   [Map] ZoomMax. The map screen's update (PIH Suffering.rfl+0x26800; TTB SufferingTTB.rfl+0x14BD50, the vtable method
+   [Video] DocumentsZoom. The map screen's update (PIH Suffering.rfl+0x26800; TTB SufferingTTB.rfl+0x14BD50, the vtable method
    in the slot before the archive picture's draw) keeps its zoom between a minimum and a maximum. The maximum is a
    float of 1.0 (PIH +0x14B628, TTB +0x1860F8), read by one "fcom dword ptr [..]" (D8 15) and one "fld dword ptr [..]"
    (D9 05) of that update (PIH +0x26971 and +0x26980, TTB +0x14BEC7 and +0x14BED6). Measured in play, in both games:
@@ -875,6 +892,17 @@ static int ThisCall CutsceneBars(void *Renderer) {
     return CutsceneBarsMode ? OriginalCutsceneBars(Renderer) : 0;
 }
 
+/* [Video] FixInventoryIcons: the 3D icons of the weapon row placed with the camera's real angles (see IconAspect). Used with the
+   widescreen on and, since 0.6.52d, with it off too (the game's own field of view on a screen wider than 4:3). Once only. */
+static void InstallIconFix(void) {
+    static int Done;
+    if (Done || !A->RendererAspect || !IniInt("Video", "FixInventoryIcons", 1)) return;
+    Done = 1;
+    OriginalRendererAspect = (RendererAspectFunctionType)A->RendererAspect;
+    FixIcons = ReplaceVtableSlot(A->RendererVtable, 41, A->RendererAspect, (DWORD)IconAspect);
+    if (FixIcons) RiotTimingOnFrame(IconFrame); else Log("Inventory 3D icons: FAILED (unexpected vtable)");
+}
+
 static void ApplyWidescreen(void) {
     OriginalLensConstant = *(const float *)A->LensConstant;
     LensConstant = AppliedLensConstant = OriginalLensConstant;
@@ -888,28 +916,23 @@ static void ApplyWidescreen(void) {
     Log("Widescreen field of view (Hor+): %d/7 camera instructions", Repointed);
     if (Repointed != 7) return;
     WidescreenOn = 1;
-    PlayFieldOfView = ReadFieldOfView("ThirdPersonFieldOfView");
-    FirstPersonFieldOfView = ReadFieldOfView("FirstPersonFieldOfView");
+    PlayFieldOfView = ReadFieldOfView("TPFOV");
+    FirstPersonFieldOfView = ReadFieldOfView("FPFOV");
     if (FirstPersonFieldOfView && !A->FirstPersonFieldOfViewCall) {
-        Log("Widescreen.FirstPersonFieldOfView: not available in this game yet"); FirstPersonFieldOfView = 0.0f;
+        Log("Video.FPFOV: not available in this game yet"); FirstPersonFieldOfView = 0.0f;
     }
     if (PlayFieldOfView || FirstPersonFieldOfView) {
         WatchRendererFieldOfView();
         Log("Widescreen horizontal field of view: third person %g, first person %g (0 = the game's)", PlayFieldOfView, FirstPersonFieldOfView);
     }
-    WidescreenHud = IniInt("Widescreen", "Hud", 1);
-    if (A->RendererAspect && IniInt("Widescreen", "FixInventoryIcons", 1)) {
-        OriginalRendererAspect = (RendererAspectFunctionType)A->RendererAspect;
-        FixIcons = ReplaceVtableSlot(A->RendererVtable, 41, A->RendererAspect, (DWORD)IconAspect);
-        if (FixIcons) RiotTimingOnFrame(IconFrame); else Log("Inventory 3D icons: FAILED (unexpected vtable)");
-    }
-    WidenCulling = IniTestInt("Widescreen", "WidenCulling", 0);
-    OriginalCutsceneFraming = IniInt("Widescreen", "OriginalCutsceneFraming", 1);
+    InstallIconFix();
+    WidenCulling = IniInt("Video", "WidenCulling", 0);
+    OriginalCutsceneFraming = IniInt("Video", "OriginalCutsceneFraming", 1);
     Log("Cutscenes keep their original framing: %s", OriginalCutsceneFraming ? "on" : "off (widened like the game)");
     if (OriginalCutsceneFraming)
         Log("Cutscene framing asks the engine whether a sequence holds the view: %s",
             A->SequenceManager && A->CameraHeldByRun ? "yes" : "NO ADDRESSES, falling back to the cutscene bars");
-    CutsceneBarsMode = IniInt("Widescreen", "CutsceneBars", 1);
+    CutsceneBarsMode = IniInt("Video", "CinematicBlackBars", 1);
     OriginalCutsceneBars = (CutsceneBarsFunctionType)A->CutsceneBars;
     Log("Cutscene bars %s: %s", CutsceneBarsMode ? "on" : "off",
         RedirectCall(A->CutsceneBarsCall, A->CutsceneBars, (DWORD)CutsceneBars) ? "ok" : "FAILED (unexpected bytes)");
@@ -955,7 +978,7 @@ static void ThisCall LoggedSetFieldOfView(void *Camera, float Degrees) {
     LogFieldOfView(0, "camera field of view", Camera, Degrees, (DWORD)__builtin_return_address(0));
     OriginalSetFieldOfView(Camera, Degrees);
 }
-/* [Widescreen] WidenCulling, after the engine has written the lens, not before: the engine works the second lens out
+/* [Video] WidenCulling, after the engine has written the lens, not before: the engine works the second lens out
  * from the angle on every call, so a value written anywhere else is back to the game's on the very next set. The first
  * build of this option scaled it inside RescaleCameras, which runs only when the lens constant changes - at start-up
  * and at the ends of a cutscene - so it was overwritten within a frame or two and the option looked like it did
@@ -989,7 +1012,7 @@ static float AngleFor(DWORD Caller, float Degrees) {
      *
      * Outside a cutscene the two are the same number: AppliedLensConstant is OriginalLensConstant divided by
      * AspectDifference, so dividing by it is multiplying by AspectDifference, which is what this line used to do.
-     * Inside one, with [Widescreen] OriginalCutsceneFraming on, they are not, and assuming the widescreen constant
+     * Inside one, with [Video] OriginalCutsceneFraming on, they are not, and assuming the widescreen constant
      * there is what issue #2 reported. The level sets its angle during the opening cutscene; the camera took a lens
      * already carrying the widescreen correction; and RescaleCameras, which works by multiplying whatever a camera
      * now holds, applied that same correction a second time when the cutscene handed the view back. Hence a field
@@ -1073,7 +1096,7 @@ static void ApplyCameraLog(void) {
    addresses found on the stack above it (values that point just after a call instruction in the exe or the .rfl).
    Used to find the code that draws text letter by letter. */
 typedef struct { DWORD Start, End; } CodeRange;
-static CodeRange CodeRanges[16]; static int CodeRangeCount, RflScanned, LogHud;
+static CodeRange CodeRanges[16]; static int CodeRangeCount, RflScanned;
 static volatile LONG HudLogLines;
 #define MaximumHudLogLines 300
 static DWORD SeenChains[1024]; static int SeenChainCount;
@@ -1269,7 +1292,7 @@ void RiotLogFont(const TextCall *Call, DWORD Caller) { LogFont(Call, Caller); }
 
 /* ================================================================ Apply */
 void RiotDisplayApply(void) {
-    if (IniInt("Display", "DpiAware", 1)) {
+    if (IniInt("Video", "DpiAware", 1)) {
         typedef BOOL (WINAPI *SetProcessDPIAwareFunctionType)(void);
         SetProcessDPIAwareFunctionType SetAware = (SetProcessDPIAwareFunctionType)GetProcAddress(GetModuleHandleA("user32.dll"), "SetProcessDPIAware");
         Log("DPI aware: %s", SetAware && SetAware() ? "ok" : "FAILED");
@@ -1277,19 +1300,19 @@ void RiotDisplayApply(void) {
     if (CurrentGame == GameUnknown) return;
     A = &Addresses[CurrentGame];
 
-    if (IniInt("Display", "AllResolutions", 1))
+    if (IniInt("Video", "AllResolutions", 1))
         Log("All adapter resolutions listed (full screen and windowed): %s", ApplyAllResolutions() ? "ok" : "FAILED (unexpected bytes)");
 
-    /* [Widescreen] ArchiveScale: how much of the screen height the archive and map picture takes. The game draws it
+    /* [Video] DocumentsScale: how much of the screen height the archive and map picture takes. The game draws it
        at the size it was made for, around 640x480, whatever the resolution. 0 = the game's own size. */
-    ArchiveScale = IniFloat("Widescreen", "ArchiveScale", 0.84f);
+    ArchiveScale = IniFloat("Video", "DocumentsScale", 0.84f);
     if (ArchiveScale != 0.0f && !(ArchiveScale >= 0.1f && ArchiveScale <= 1.0f)) {
-        Log("Widescreen.ArchiveScale=%g is invalid (use 0.1 to 1, or 0)", ArchiveScale);
+        Log("Video.DocumentsScale=%g is invalid (use 0.1 to 1, or 0)", ArchiveScale);
         ArchiveScale = 0.0f;
     }
 
-    /* [Map] ZoomMax: how far the map screen zooms in (the game's own limit is 1). */
-    MapZoomMaxValue = IniFloat("Map", "ZoomMax", 3.0f);
+    /* [Video] DocumentsZoom: how far the map screen zooms in (the game's own limit is 1). */
+    MapZoomMaxValue = IniFloat("Video", "DocumentsZoom", 3.0f);
     if (MapZoomMaxValue == 1.0f) MapZoomMaxValue = 0.0f;
     else if (!(MapZoomMaxValue >= 1.0f && MapZoomMaxValue <= 16.0f)) {
         Log("Map.ZoomMax=%g is invalid (use 1 to 16)", MapZoomMaxValue);
@@ -1297,40 +1320,177 @@ void RiotDisplayApply(void) {
     }
     if (MapZoomMaxValue != 0.0f) RiotTimingOnFrame(MapZoomFrame);
 
-    /* [Display] RefreshRate: the rate asked for in full screen, in Hz. 0 = the one the game picks. */
-    RefreshRate = IniInt("Display", "RefreshRate", 0);
+    /* [Video] RefreshRate: the rate asked for in full screen, in Hz. 0 = the one the game picks. */
+    RefreshRate = IniInt("Video", "RefreshRate", 0);
     if (RefreshRate && !(RefreshRate >= 20 && RefreshRate <= 1000)) {
-        Log("Display.RefreshRate=%d is invalid (use 20 to 1000, or 0)", RefreshRate);
+        Log("Video.RefreshRate=%d is invalid (use 20 to 1000, or 0)", RefreshRate);
         RefreshRate = 0;
     }
+    /* [Video] sVSync: game (the game's own choice), on, off. It is written into the presentation parameters of every
+     * device the game creates or resets, the way the refresh rate is, and by the same hook. */
+    {
+        char Mode[16];
+        IniText("Video", "VSync", "game", Mode, sizeof Mode);
+        if (_stricmp(Mode, "on") == 0 || strcmp(Mode, "1") == 0) VSync = 1;
+        else if (_stricmp(Mode, "off") == 0 || strcmp(Mode, "0") == 0) VSync = 2;
+        else { VSync = 0; if (_stricmp(Mode, "game") != 0 && Mode[0]) Log("Video.VSync=%s is invalid (use game, on or off)", Mode); }
+    }
     if (RefreshRate)
-        Log("Full-screen refresh rate asked as %d Hz: %s", RefreshRate,
+        Log("Full-screen refresh rate asked as %d Hz", RefreshRate);
+    if (RefreshRate || VSync)
+        Log("[display] %s%s%s: %s", RefreshRate ? "refresh rate" : "", RefreshRate && VSync ? " and " : "", VSync ? "vertical sync" : "",
             ApplyRefreshRate() ? "ok" : "FAILED (unexpected import slot)");
 
     RiotTimingOnFrame(DisplayFrame);
-    if (IniInt("Widescreen", "Enable", 1)) ApplyWidescreen();
-    else if (IniFloat("Widescreen", "ThirdPersonFieldOfView", 0.0f) || IniFloat("Widescreen", "FirstPersonFieldOfView", 0.0f))
-        Log("Widescreen.ThirdPersonFieldOfView and FirstPersonFieldOfView need [Widescreen] Enable=1: not applied");
+    WidescreenHud = IniInt("Video", "OriginalHUDPos", 1);   /* 0.6.51r: read here, so the 4:3 HUD also works with iWidescreen=0 (the game's own field of view) */
+    if (IniInt("Video", "Widescreen", 1)) ApplyWidescreen();
+    else if (IniFloat("Video", "TPFOV", 0.0f) || IniFloat("Video", "FPFOV", 0.0f))
+        Log("Video: TPFOV and FPFOV need [Video] iWidescreen=1: not applied");
     ApplyHudLayout();
+    /* Without the widescreen the 3D icons of the weapon row are corrected only on a screen wider than 4:3 (InstallIconFix); they also have to follow their frame into the 4:3 box. */
+    if (!WidescreenOn) InstallIconFix();   /* 0.6.52d: also corrected without the widescreen, on a screen wider than 4:3 */
+    if (!WidescreenOn && !FixIcons && OriginalHudQuad && A->RendererAspect) RiotTimingOnFrame(IconFrame);
 
     if (IniInt("Debug", "LogCameras", 0)) ApplyCameraLog();
     if (IniInt("Debug", "LogHud", 0)) {
         AddCodeRanges(GetModuleHandleA(NULL)); LogHud = 1;
         if (CurrentGame == GameTTB) Log("HUD log: vertex drawing %s", HookUiScene() ? "watched" : "FAILED (unexpected vtable)");
-        Log("HUD log (first %d call chains): %s", MaximumHudLogLines, OriginalHudQuad ? "on" : "off (needs [Widescreen] Hud=1 or an interface size)");
+        Log("HUD log (first %d call chains): %s", MaximumHudLogLines, OriginalHudQuad ? "on" : "off (needs [Video] OriginalHUDPos=1 or an interface size)");
     }
 
-    if (IniInt("Display", "FixFrontBufferCopy", 1)) {
+    if (IniInt("Video", "FixFrontBufferCopy", 1)) {
         OriginalCopyFromFrontBuffer = (CopyFromFrontBufferFunctionType)A->CopyFromFrontBuffer;
         Log("CopyFromFrontBuffer checks its texture: %s",
             ReplaceVtableSlot(A->CopyFromFrontBufferSlot, 0, A->CopyFromFrontBuffer, (DWORD)CheckedCopyFromFrontBuffer) ? "ok" : "FAILED (unexpected vtable)");
     }
 
-    if (IniInt("Display", "ConventionalMessageLoop", 1))
+    if (IniInt("Video", "ConventionalMessageLoop", 1))
         Log("Main message loop without message filters: %s",
             RepointImportUse(A->MainLoopPeekLoad, A->PeekMessageSlot, &UnfilteredPeekMessageSlot) ? "ok" : "FAILED (unexpected bytes)");
 
-    if (IniInt("Display", "WaitInConfigurationDialog", 1))
+    if (IniInt("Video", "WaitInConfigurationDialog", 1))
         Log("Configuration dialog waits for messages: %s",
             RepointImportUse(A->DialogLoopPeekLoad, A->PeekMessageSlot, &WaitDialogMessageSlot) ? "ok" : "FAILED (unexpected bytes)");
+}
+
+
+/* ====================================================================================================================
+ * The game window: borders, title, cursor and the loss of focus (was RiotWindow.c)
+ * ==================================================================================================================== */
+/*
+ * RiotWindow - the game's window
+ *
+ * The engine gives the window its size in one place (PIH SUFFERING.EXE+0x4B3BF0, TTB SufferingTTB.exe+0x4BC630):
+ * it reads the window's style and extended style (GetWindowLongA -16 and -20), and when the display flags say full
+ * screen (bit 0 of PIH 0x5C6CE8 / TTB 0x639EC8 clear) it forces WS_POPUP | WS_VISIBLE; then it grows the rectangle
+ * by the border with AdjustWindowRectEx and calls SetWindowPos (PIH +0x4B3C79, TTB +0x4BC6B9). That call is the one
+ * RiotFix takes over: with [Video] Borderless the window keeps the size of the chosen resolution, with no border
+ * and no title bar, centred on the screen.
+ *
+ * The rest is done once per frame, from the window handle that call gives: the title, the cursor held inside the
+ * window while it has the focus, and the sleep that keeps the game from using a whole processor core in the
+ * background.
+ *
+ * Licence: MIT
+ */
+
+typedef struct {
+    DWORD SetWindowPosCall;   /* the call that gives the window its size ("call dword ptr [SetWindowPos]") */
+    DWORD SetWindowPosSlot;   /* the import slot that call reads */
+    DWORD DisplayFlags;       /* bit 0 set = windowed */
+    DWORD DisplayMode;        /* two ints: the width and height the game draws */
+    const char *Title;
+} WindowAddresses;
+
+static const WindowAddresses WindowAddressTable[GameCount] = {
+    [GamePIH] = { 0x4B3C79, 0x58B368, 0x5C6CE8, 0x5C6CEC, "The Suffering" },
+    [GameTTB] = { 0x4BC6B9, 0x5E53A4, 0x639EC8, 0x639ECC, "The Suffering: Ties That Bind" },
+};
+static const WindowAddresses *W;
+
+static HWND GameWindow;
+static int Borderless, ConfineCursor, HideCursor, IdleWhenInactive;
+static char WindowTitle[128];
+
+static int Windowed(void) { return *(const DWORD *)W->DisplayFlags & 1; }
+
+/* ================================================================ Borderless */
+static BOOL WINAPI WindowPos(HWND Window, HWND After, int X, int Y, int Width, int Height, UINT Flags) {
+    GameWindow = Window;
+    const int *Mode = (const int *)W->DisplayMode;
+    if (!Borderless || !Windowed() || Mode[0] <= 0 || Mode[1] <= 0 || Mode[0] > 32767 || Mode[1] > 32767)
+        return SetWindowPos(Window, After, X, Y, Width, Height, Flags);
+    SetWindowLongA(Window, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+    const int ScreenWidth = GetSystemMetrics(SM_CXSCREEN), ScreenHeight = GetSystemMetrics(SM_CYSCREEN);
+    int Left = (ScreenWidth - Mode[0]) / 2, Top = (ScreenHeight - Mode[1]) / 2;
+    if (Left < 0) Left = 0;
+    if (Top < 0) Top = 0;
+    static int Logged;
+    if (!Logged++) Log("[window] borderless %dx%d at %d,%d", Mode[0], Mode[1], Left, Top);
+    return SetWindowPos(Window, NULL, Left, Top, Mode[0], Mode[1], SWP_NOZORDER | SWP_FRAMECHANGED);
+}
+static void *const WindowPosSlot = (void *)WindowPos;
+
+/* ================================================================ Once per frame */
+static void WindowFrame(void) {
+    if (!GameWindow || !IsWindow(GameWindow)) return;
+    static int TitleSet;
+    if (!TitleSet++ && WindowTitle[0]) SetWindowTextA(GameWindow, WindowTitle);
+
+    const int Active = GetForegroundWindow() == GameWindow;
+    static int WasActive = -1, CursorHidden;
+
+    if (ConfineCursor && (Active != WasActive || Active)) {
+        if (Active) {
+            RECT Client;
+            if (GetClientRect(GameWindow, &Client)) {
+                POINT TopLeft = { Client.left, Client.top }, BottomRight = { Client.right, Client.bottom };
+                if (ClientToScreen(GameWindow, &TopLeft) && ClientToScreen(GameWindow, &BottomRight)) {
+                    RECT Screen = { TopLeft.x, TopLeft.y, BottomRight.x, BottomRight.y };
+                    ClipCursor(&Screen);
+                }
+            }
+        } else ClipCursor(NULL);
+    }
+
+    /* The counter of ShowCursor is shared with the game, so each change is made once. */
+    if (HideCursor && Active && !CursorHidden) { while (ShowCursor(FALSE) >= 0) {} CursorHidden = 1; }
+    else if (HideCursor && !Active && CursorHidden) { while (ShowCursor(TRUE) < 0) {} CursorHidden = 0; }
+
+    WasActive = Active;
+    if (IdleWhenInactive && !Active) Sleep(50);
+}
+
+/* ================================================================ Apply */
+void RiotWindowApply(void) {
+    if (CurrentGame == GameUnknown) return;
+    W = &WindowAddressTable[CurrentGame];
+
+    Borderless = IniInt("Video", "Borderless", 1);
+    ConfineCursor = IniInt("Video", "ConfineCursorToScreen", 1);
+    HideCursor = IniInt("Video", "HideCursor", 1);
+    IdleWhenInactive = IniInt("Video", "IdleWhenInactive", 1);
+    IniText("Video", "Title", W->Title, WindowTitle, sizeof WindowTitle);
+    /* [General] ShowVersion: the version after the game's name, so a window tells which RiotFix it is running.
+       An empty title means the game's own, which The Suffering leaves blank, so the game's name is put back first. */
+    if (IniInt("General", "ShowVersion", 1)) {
+        static const char Suffix[] = " - RiotFix " RiotFixBuildVersion;
+        if (!WindowTitle[0]) {
+            strncpy(WindowTitle, W->Title, sizeof WindowTitle - 1);
+            WindowTitle[sizeof WindowTitle - 1] = 0;
+        }
+        const size_t Length = strlen(WindowTitle);
+        if (!strstr(WindowTitle, "RiotFix") && Length + sizeof Suffix <= sizeof WindowTitle)
+            memcpy(WindowTitle + Length, Suffix, sizeof Suffix);
+    }
+
+    const int Repointed = RepointImportUse(W->SetWindowPosCall, W->SetWindowPosSlot, &WindowPosSlot);
+    Log("Window placed by RiotFix (borderless %s): %s", Borderless ? "on" : "off",
+        Repointed ? "ok" : "FAILED (unexpected bytes)");
+    if (!Repointed) { Borderless = 0; return; }
+    RiotTimingOnFrame(WindowFrame);
+    Log("Window title \"%s\", cursor %s, %s when inactive", WindowTitle,
+        ConfineCursor ? (HideCursor ? "held inside the window and hidden" : "held inside the window")
+                      : (HideCursor ? "hidden" : "as the game leaves it"),
+        IdleWhenInactive ? "sleeps" : "runs on");
 }

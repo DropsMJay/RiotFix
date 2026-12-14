@@ -1,0 +1,45 @@
+; The flashlight's beam, from the half-size picture to the scene (0.6.57c): a 3 x 3 tent filter (weights 1 2 1 / 2 4 2 / 1 2 1, over 16) of the half-size target the beam shader drew into, read through
+; the sampler's bilinear filter, so the pattern the beam's dither leaves is averaged away and the picture grows back to the scene's size. Drawn with the blend factors one and one.
+; s0 = the half-size beam picture; t0 = texture coordinates of the scene's quad.
+; c0 = (dx, 0), c1 = (-dx, 0), c2 = (0, dy), c3 = (0, -dy), c4 = (dx, dy), c5 = (-dx, dy), c6 = (dx, -dy), c7 = (-dx, -dy) (one half-size texel), c8 = (1/16, 2/16, 4/16, 0), c9 = the gain, c10 = 0.
+; 0.6.57d: ps_2_x (the 0.6.57c ps_2_0 text was refused by Direct3D, 0x8876086C) and the offsets one component at a time, as the beam shader does.
+ps_2_x
+dcl t0.xy
+dcl_2d s0
+mov r1, c10
+texld r0, t0, s0
+mul r0, r0, c8.z
+add r1.x, t0.x, c0.x
+add r1.y, t0.y, c0.y
+texld r2, r1, s0
+mad r0, r2, c8.y, r0
+add r1.x, t0.x, c1.x
+add r1.y, t0.y, c1.y
+texld r2, r1, s0
+mad r0, r2, c8.y, r0
+add r1.x, t0.x, c2.x
+add r1.y, t0.y, c2.y
+texld r2, r1, s0
+mad r0, r2, c8.y, r0
+add r1.x, t0.x, c3.x
+add r1.y, t0.y, c3.y
+texld r2, r1, s0
+mad r0, r2, c8.y, r0
+add r1.x, t0.x, c4.x
+add r1.y, t0.y, c4.y
+texld r2, r1, s0
+mad r0, r2, c8.x, r0
+add r1.x, t0.x, c5.x
+add r1.y, t0.y, c5.y
+texld r2, r1, s0
+mad r0, r2, c8.x, r0
+add r1.x, t0.x, c6.x
+add r1.y, t0.y, c6.y
+texld r2, r1, s0
+mad r0, r2, c8.x, r0
+add r1.x, t0.x, c7.x
+add r1.y, t0.y, c7.y
+texld r2, r1, s0
+mad r0, r2, c8.x, r0
+mul r0, r0, c9
+mov oC0, r0

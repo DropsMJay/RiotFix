@@ -5,7 +5,7 @@
  * it reads the window's style and extended style (GetWindowLongA -16 and -20), and when the display flags say full
  * screen (bit 0 of PIH 0x5C6CE8 / TTB 0x639EC8 clear) it forces WS_POPUP | WS_VISIBLE; then it grows the rectangle
  * by the border with AdjustWindowRectEx and calls SetWindowPos (PIH +0x4B3C79, TTB +0x4BC6B9). That call is the one
- * RiotFix takes over: with [Window] Borderless the window keeps the size of the chosen resolution, with no border
+ * RiotFix takes over: with [Video] Borderless the window keeps the size of the chosen resolution, with no border
  * and no title bar, centred on the screen.
  *
  * The rest is done once per frame, from the window handle that call gives: the title, the cursor held inside the
@@ -91,14 +91,14 @@ void RiotWindowApply(void) {
     if (CurrentGame == GameUnknown) return;
     A = &Addresses[CurrentGame];
 
-    Borderless = IniInt("Window", "Borderless", 1);
-    ConfineCursor = IniInt("Window", "ConfineCursor", 1);
-    HideCursor = IniInt("Window", "HideCursor", 1);
-    IdleWhenInactive = IniInt("Window", "IdleWhenInactive", 1);
-    GetPrivateProfileStringA("Window", "Title", A->Title, WindowTitle, sizeof WindowTitle, IniPath);
-    /* [Window] ShowVersion: the version after the game's name, so a window tells which RiotFix it is running.
+    Borderless = IniInt("Video", "Borderless", 1);
+    ConfineCursor = IniInt("Video", "ConfineCursorToScreen", 1);
+    HideCursor = IniInt("Video", "HideCursor", 1);
+    IdleWhenInactive = IniInt("Video", "IdleWhenInactive", 1);
+    IniText("Video", "Title", A->Title, WindowTitle, sizeof WindowTitle);
+    /* [General] ShowVersion: the version after the game's name, so a window tells which RiotFix it is running.
        An empty title means the game's own, which The Suffering leaves blank, so the game's name is put back first. */
-    if (IniInt("Window", "ShowVersion", 1)) {
+    if (IniInt("General", "ShowVersion", 1)) {
         static const char Suffix[] = " - RiotFix " RiotFixBuildVersion;
         if (!WindowTitle[0]) {
             strncpy(WindowTitle, A->Title, sizeof WindowTitle - 1);

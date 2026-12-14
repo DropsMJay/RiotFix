@@ -19,7 +19,7 @@
  */
 #include "RiotCore.h"
 #include "RiotAudio.h"
-#include "RiotTiming.h"
+#include "RiotSystem.h"
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
@@ -84,6 +84,17 @@ typedef struct {
        it dead when set (PIH [esi+0x666], 0x441442) and a count it refuses on when not positive ([esi+0x446],
        0x441515). Reading them says which guard turned a request down. */
     DWORD RefusalFlag, RefusalCount;
+    /* 0.6.66k: the engine's own volume method of its sound objects (it takes a linear volume, multiplies it by a global, drops a change smaller than a
+       limit of the sound's category and then calls the DirectSound buffer's SetVolume, FUN_00448A70 in Ties That Bind). Its address in the vtable
+       of the sound class (the class's vtable is 0x5EACD8, the method stands in slot 15) and what the slot is expected to hold, so a wrong build is refused. */
+    DWORD VolumeMethodSlot, VolumeMethod;
+    /* 0.6.66l: the call that runs, once per frame for every sound, the sound system's "settle this sound in its category" function (FUN_004470A0 in
+       Ties That Bind, called from 0x447BEC inside the per-frame update FUN_00447A10), and the object that holds the frame time (the float at +4 is
+       what every fade adds up). The call is a relative one: its target is checked before it is redirected. */
+    DWORD StepCall, StepFunction, FrameTimeObject;
+    /* 0.6.66n: the function that gives a category its attenuation (FUN_00444610 in Ties That Bind: this, category, target, seconds; with 0 seconds the
+       value is set at once, otherwise it is a fade; either way every sound of the category is worked out again). */
+    DWORD CategoryAttenuation;
 } AudioAddresses;
 
 static const AudioAddresses Addresses[GameCount] = {
@@ -96,7 +107,7 @@ static const AudioAddresses Addresses[GameCount] = {
      * somewhere this listing does not show: [Debug] LogAudio prints what it holds in play. The refusal flag (0x67E)
      * and the voice count (0x45E) are the fields the same method tests, by position (first game 0x666, 0x446); they
      * only feed log lines. */
-    [GameTTB] = { 0x5E5038, 0x5E5040, 0x639F98, 0x63FD24, 0x1E, 0x62A030, 0x44A4B1, 0x44A4B1, 0, 0x1B20B4, { 0xB0, 0, 0 }, { 0x4476F0, 0, 0 }, 0x639FD8, 0x67E, 0x45E },
+    [GameTTB] = { 0x5E5038, 0x5E5040, 0x639F98, 0x63FD24, 0x1E, 0x62A030, 0x44A4B1, 0x44A4B1, 0, 0x1B20B4, { 0xB0, 0, 0 }, { 0x4476F0, 0, 0 }, 0x639FD8, 0x67E, 0x45E, 0x5EAD14, 0x448A70, 0x447BEC, 0x4470A0, 0x639FA8, 0x444610 },
 };
 static const AudioAddresses *A;
 
@@ -120,9 +131,9 @@ static KnownBuffer *FindBufferToChange(void *Buffer) {
 static const KnownBuffer *FindBuffer(void *Buffer) { return FindBufferToChange(Buffer); }
 static void RememberBuffer(void *Buffer, DWORD Flags, DWORD Milliseconds, DWORD Bytes) {
     KnownBuffer *Old = FindBufferToChange(Buffer);
-    if (Old) { *Old = (KnownBuffer){ Buffer, Flags, Milliseconds, Bytes, 0, 0 }; return; }
+    if (Old) { *Old = (KnownBuffer){ .Buffer = Buffer, .Flags = Flags, .Milliseconds = Milliseconds, .Bytes = Bytes }; return; }
     const LONG Index = InterlockedIncrement(&KnownBufferCount) - 1;
-    if (Index < 1024) KnownBuffers[Index] = (KnownBuffer){ Buffer, Flags, Milliseconds, Bytes, 0, 0 };
+    if (Index < 1024) KnownBuffers[Index] = (KnownBuffer){ .Buffer = Buffer, .Flags = Flags, .Milliseconds = Milliseconds, .Bytes = Bytes };
 }
 /* [Debug] WatchSound: the size in bytes of one sound, as the editor reports it. Every call that touches a buffer of
  * exactly that size is written to the log, with no line limit, so a sound that is made and never played can be told
@@ -1026,8 +1037,8 @@ static void ApplyEaxReverb(IDirectSoundBuffer *Buffer) {
 static int EngineReverbOverEax = 1;       /* [Audio] EngineReverbThroughEax */
 static volatile LONG EngineReverbsToEax, EngineRoomsSent, EngineRoomLogLines;
 /* [Audio] EngineReverbBoost: millibels added to the room level the game asks for before it goes to EAX. The game asks
- * for a quiet room (about -3200 mB once its ramp is over) and DSOAL plays it almost inaudibly; +2500 was heard in play and
- * judged right. 0 = the game's own level. */
+ * for a quiet room (about -3200 mB once its ramp is over) and DSOAL plays it almost inaudibly; +2500 was heard in play first; the
+ * default is now 1000 (0.6.52c). 0 = the game's own level. */
 static int EngineReverbBoost;
 /* [Debug] LogReverbWrites: one line for every write the game makes into the reverb, changed or not. */
 static int LogReverbWrites;
@@ -1283,6 +1294,7 @@ static void CheckPlacement(IDirectSoundBuffer *Buffer, DWORD Flags) {
     IDirectSound3DBuffer_Release(Placed);
 }
 static HRESULT WINAPI Play(IDirectSoundBuffer *Self, DWORD Reserved, DWORD Priority, DWORD Flags) {
+    const DWORD Caller = (DWORD)(size_t)__builtin_return_address(0);   /* exact: where the engine's call to Play returns to (0.6.66j) */
     DWORD Status = 0;
     if (SUCCEEDED(IDirectSoundBuffer_GetStatus(Self, &Status)) && (Status & DSBSTATUS_PLAYING)) {
         InterlockedIncrement(&PlaysOverPlaying);
@@ -1302,7 +1314,9 @@ static HRESULT WINAPI Play(IDirectSoundBuffer *Self, DWORD Reserved, DWORD Prior
     if (Watched(Self)) {
         LONG Volume = 0;
         IDirectSoundBuffer_GetVolume(Self, &Volume);
-        Log("[watch] the sound was told to play: buffer %p, volume %ld, %s", (void *)Self, Volume, ResultName(Result));
+        char Where[64];
+        AddressName(Caller, Where, sizeof Where);
+        Log("[watch] the sound was told to play: buffer %p, volume %ld, %s, called from %s", (void *)Self, Volume, ResultName(Result), Where);
     }
     if (FAILED(Result)) InterlockedIncrement(&PlaysFailed);
     if (LogAudio && (FAILED(Result) || LogRoom(PlayLogLines, 120))) {
@@ -1321,8 +1335,10 @@ static HRESULT WINAPI Play(IDirectSoundBuffer *Self, DWORD Reserved, DWORD Prior
                 Names[Index][0] = 0;
                 if (Chain[Index]) AddressName(Chain[Index], Names[Index], sizeof Names[Index]);
             }
-            Log("[audio]   asked by %s <- %s <- %s <- %s", Names[0][0] ? Names[0] : "-", Names[1][0] ? Names[1] : "-",
-                Names[2][0] ? Names[2] : "-", Names[3][0] ? Names[3] : "-");
+            char Exact[64];
+            AddressName(Caller, Exact, sizeof Exact);
+            Log("[audio]   asked by %s (exact: where the call returns to); a scan of the stack, which can hold old addresses: %s <- %s <- %s <- %s", Exact,
+                Names[0][0] ? Names[0] : "-", Names[1][0] ? Names[1] : "-", Names[2][0] ? Names[2] : "-", Names[3][0] ? Names[3] : "-");
         }
     }
     return Result;
@@ -1331,16 +1347,25 @@ static HRESULT WINAPI Play(IDirectSoundBuffer *Self, DWORD Reserved, DWORD Prior
  * nothing and the engine works out loudness itself, writing -10000 (silence) for anything it places too far away. Raising
  * that floor says whether a sound the player cannot hear was silenced on purpose or never reached the output at all. */
 static HRESULT WINAPI SetVolume(IDirectSoundBuffer *Self, LONG Volume) {
+    const DWORD Caller = (DWORD)(size_t)__builtin_return_address(0);   /* exact: where the engine's call to SetVolume returns to (0.6.66j) */
     if (VolumeFloor && Volume < VolumeFloor) {
         InterlockedIncrement(&VolumesRaised);
         Volume = VolumeFloor;
     }
-    if (Watched(Self)) Log("[watch] the sound's volume was set to %ld", Volume);
+    if (Watched(Self)) {
+        char Where[64];
+        AddressName(Caller, Where, sizeof Where);
+        Log("[watch] the sound's volume was set to %ld, called from %s", Volume, Where);
+    }
     const HRESULT Result = OriginalSetVolume(Self, Volume);
     if (LogAudio && Volume <= -3000 && (LogAllSounds || PlayLogLines <= 120)) {
         const KnownBuffer *Known = FindBuffer(Self);
-        if (Known) Log("[audio] volume %ld on %p (%lu ms, flags %08lx)", Volume, (void *)Self,
-                       (unsigned long)Known->Milliseconds, (unsigned long)Known->Flags);
+        if (Known) {
+            char Where[64];
+            AddressName(Caller, Where, sizeof Where);
+            Log("[audio] volume %ld on %p (%lu ms, flags %08lx), called from %s", Volume, (void *)Self,
+                (unsigned long)Known->Milliseconds, (unsigned long)Known->Flags, Where);
+        }
     }
     return Result;
 }
@@ -1416,6 +1441,218 @@ static void ReportAudibleDistance(void) {
     Log("[audio] the engine plays a sound only within %g units (squared limit %g)%s",
         Now > 0.0f ? sqrt((double)Now) : 0.0, Now, Now > 0.0f ? "" : " - nothing but sounds marked always audible");
 }
+/* ================================================================ The engine's own volume method ([Debug] sWatchSound, 0.6.66k)
+ * The engine sets a sound's volume through a method of its own sound object, which works out the DirectSound volume and drops a change that is
+ * too small, so a sound whose volume stays the same never reaches SetVolume again. For the watched sounds this writes down what that method is
+ * given and who calls it: the volume it is asked for, including the calls it then drops, and the exact address it returns to. */
+typedef void (ThisCall *EngineVolumeFunctionType)(void *Self, float Volume);
+static EngineVolumeFunctionType OriginalEngineVolume;
+static struct { void *Buffer; float Volume; DWORD Repeats; } EngineVolumeSeen[16];
+static int EngineVolumeNext;
+static void ThisCall EngineVolume(void *Self, float Volume) {
+    const DWORD Caller = (DWORD)(size_t)__builtin_return_address(0);
+    if (WatchSoundCount && Self && !IsBadReadPtr((const BYTE *)Self + 0x110, 4)) {
+        void *const Buffer = *(void *const *)((const BYTE *)Self + 0xC0);
+        if (Buffer && Watched(Buffer)) {
+            int Slot = -1;
+            for (int Index = 0; Index < 16; ++Index) if (EngineVolumeSeen[Index].Buffer == Buffer) { Slot = Index; break; }
+            if (Slot < 0) {
+                Slot = EngineVolumeNext; EngineVolumeNext = (EngineVolumeNext + 1) % 16;
+                EngineVolumeSeen[Slot].Buffer = Buffer; EngineVolumeSeen[Slot].Volume = -12345.0f; EngineVolumeSeen[Slot].Repeats = 0;
+            }
+            if (EngineVolumeSeen[Slot].Volume == Volume) EngineVolumeSeen[Slot].Repeats++;
+            else {
+                char Where[64];
+                AddressName(Caller, Where, sizeof Where);
+                Log("[watch] the engine's volume method on sound %p: asked for %.4f (the last volume it applied: %.4f; the previous request was repeated %lu times), called from %s",
+                    Buffer, (double)Volume, (double)*(const float *)((const BYTE *)Self + 0x10C), (unsigned long)EngineVolumeSeen[Slot].Repeats, Where);
+                EngineVolumeSeen[Slot].Volume = Volume; EngineVolumeSeen[Slot].Repeats = 0;
+            }
+        }
+    }
+    OriginalEngineVolume(Self, Volume);
+}
+static void WatchEngineVolume(void) {
+    if (!WatchSoundCount || !A->VolumeMethodSlot) return;
+    DWORD *const Slot = (DWORD *)A->VolumeMethodSlot;
+    if (IsBadReadPtr(Slot, 4)) { Log("Audio: the engine's volume method slot could not be read: not watched"); return; }
+    if (*Slot != A->VolumeMethod) { Log("Audio: the engine's volume method slot holds %p, not %p: not watched", (void *)*Slot, (void *)A->VolumeMethod); return; }
+    if (OriginalEngineVolume) return;   /* already in */
+    OriginalEngineVolume = (EngineVolumeFunctionType)*Slot;
+    const DWORD Ours = (DWORD)(size_t)EngineVolume;
+    Log("Audio: the engine's volume method (0x%lX) watched for the sounds of [Debug] sWatchSound: %s", (unsigned long)A->VolumeMethod, WriteCode((DWORD)Slot, &Ours, 4) ? "ok" : "FAILED");
+}
+
+
+/* ================================================================ The state of the watched music, per frame ([Debug] sWatchSound, 0.6.66l)
+ * The engine keeps its sounds of one category (music is category 2) in a list ordered by priority and lets only the first one play when the category is
+ * exclusive; the others wait, and a sound that takes the place of another waits for the old one to fade out. Every frame, for every sound, the per-frame
+ * update calls one function that settles that sound in its list (FUN_004470A0). This puts a function of ours on that call: for the watched sounds it
+ * lets the engine do its work and then writes down what decides whether the sound is heard: the sound's flags, its fade (state, attenuation, volume
+ * factor), its category (pause, exclusive or not, volume, attenuation, the sound it is replacing, the list with the priority and state of each entry),
+ * the global fade and the frame time. A line is written whenever something that is not a fade changes, and every 250 ms in between. */
+typedef void (ThisCall *SoundStepFunctionType)(void *System, void *Sound);
+static SoundStepFunctionType OriginalSoundStep;
+static struct { void *Sound, *Buffer; DWORD LastLogged; char Last[256]; } MusicSeen[8];
+static int MusicSeenNext;
+static DWORD WordAt(const void *At) { DWORD Value; memcpy(&Value, At, 4); return Value; }
+static float FloatAt(const void *At) { float Value; memcpy(&Value, At, 4); return Value; }
+static int ReadableMemory(const void *At, size_t Size) { return At && !IsBadReadPtr(At, Size); }
+static void ReportMusicState(void *System, void *Sound) {
+    if (!WatchSoundCount || !System || !Sound) return;
+    const BYTE *const S = Sound, *const Sys = System;
+    if (!ReadableMemory(S, 0x110)) return;
+    void *const Buffer = *(void *const *)(S + 0xC0);
+    if (!Buffer || !Watched(Buffer)) return;
+    if (!ReadableMemory(Sys + 0x680, 0x20) || !ReadableMemory(Sys + 0x82C, 8)) return;
+
+    int Slot = -1;
+    for (int Index = 0; Index < 8; ++Index) if (MusicSeen[Index].Sound == Sound && MusicSeen[Index].Buffer == Buffer) { Slot = Index; break; }
+    if (Slot < 0) {
+        Slot = MusicSeenNext; MusicSeenNext = (MusicSeenNext + 1) % 8;
+        MusicSeen[Slot].Sound = Sound; MusicSeen[Slot].Buffer = Buffer; MusicSeen[Slot].LastLogged = 0; MusicSeen[Slot].Last[0] = 0;
+    }
+
+    const DWORD Flags = WordAt(S + 0xC) & 0xFFFFF;          /* the bits from 20 up are "changed" marks the engine clears at the end of the frame */
+    const DWORD Definition = WordAt(S + 0x14);
+    int Category = (int)WordAt(S + 0x1C);
+    if (Category == -2 && ReadableMemory((const void *)(size_t)Definition, 0x58)) Category = (int)WordAt((const BYTE *)(size_t)Definition + 0x3C);
+    int Priority = 5;
+    if (ReadableMemory((const void *)(size_t)Definition, 0x58)) Priority = ((int)WordAt((const BYTE *)(size_t)Definition + 0x54) >> 4) & 0xF;
+    const BYTE *Block = NULL; DWORD Count = 0; const BYTE *List = NULL;
+    if (Category >= 0 && Category < 7 && ReadableMemory(Sys + 0x6BA + Category * 0x34, 0x34)) {
+        Block = Sys + 0x6BA + Category * 0x34;
+        Count = WordAt(Block + 0x30); List = (const BYTE *)(size_t)WordAt(Block + 0x28);
+        if (Count > 8 || !ReadableMemory(List, Count * 0x10)) { Count = 0; List = NULL; }
+    }
+    const DWORD Leaving = Block ? WordAt(Block + 0x18) : 0;
+
+    char Now[256]; int Used = 0;
+#define AddTo(Out, Size, ...) do { if (Used < (int)(Size)) Used += snprintf((Out) + Used, (Size) - Used, __VA_ARGS__); } while (0)
+    AddTo(Now, sizeof Now, "flags %05lX, fade state %lu, category %d, priority %d, %lu in the list, first %p, leaving %p, category paused %lu, exclusive %s, all paused %lu/%lu",
+          (unsigned long)Flags, (unsigned long)WordAt(S + 0x6A), Category, Priority, (unsigned long)Count, List && Count ? *(void *const *)List : NULL,
+          (void *)(size_t)Leaving, Block ? (unsigned long)WordAt(Block) : 0UL, Block ? (WordAt(Block + 4) ? "no (several at once)" : "yes") : "?",
+          (unsigned long)WordAt(Sys + 0x686), (unsigned long)WordAt(Sys + 0x82E));
+#undef AddTo
+    const DWORD Tick = GetTickCount();
+    if (strcmp(MusicSeen[Slot].Last, Now) == 0 && Tick - MusicSeen[Slot].LastLogged < 250) return;
+    snprintf(MusicSeen[Slot].Last, sizeof MusicSeen[Slot].Last, "%s", Now);
+    MusicSeen[Slot].LastLogged = Tick;
+
+    char Line[2600]; Used = 0;
+#define Add(...) do { if (Used < (int)sizeof Line) Used += snprintf(Line + Used, sizeof Line - Used, __VA_ARGS__); } while (0)
+    Add("[watch] music %p (handle %lu, resource %08lX): %s; sound: attenuation %.4f, volume factor %.4f, fade rate %.4f, last applied %.4f; ",
+        Buffer, (unsigned long)WordAt(S + 0x8), (unsigned long)WordAt(S + 0x10), Now, (double)FloatAt(S + 0x22), (double)FloatAt(S + 0x26),
+        (double)FloatAt(S + 0x4E), (double)FloatAt(S + 0x10C));
+    Add("system: fade %.4f -> %.4f at %.4f/s", (double)FloatAt(Sys + 0x692), (double)FloatAt(Sys + 0x696), (double)FloatAt(Sys + 0x69A));
+    if (Block)
+        Add("; category: volume %.3f, attenuation %.4f -> %.4f at %.4f/s, fade out %.2f s, fade in %.2f s", (double)FloatAt(Block + 8), (double)FloatAt(Block + 0xC),
+            (double)FloatAt(Block + 0x10), (double)FloatAt(Block + 0x14), (double)FloatAt(Block + 0x1C), (double)FloatAt(Block + 0x20));
+    if (A->FrameTimeObject && ReadableMemory((const void *)(size_t)A->FrameTimeObject, 8))
+        Add("; frame time %.5f (and %.5f)", (double)FloatAt((const BYTE *)(size_t)A->FrameTimeObject + 4), (double)FloatAt((const BYTE *)(size_t)A->FrameTimeObject));
+    Add("; position %.1f %.1f %.1f", (double)FloatAt(S + 0x6E), (double)FloatAt(S + 0x72), (double)FloatAt(S + 0x76));
+    for (DWORD Index = 0; Index < Count; ++Index) {
+        const BYTE *const Entry = List + Index * 0x10;
+        const BYTE *const E = (const BYTE *)(size_t)WordAt(Entry);
+        if (!ReadableMemory(E, 0x110)) { Add("; list[%lu] %p (unreadable)", (unsigned long)Index, (const void *)E); continue; }
+        void *const EntryBuffer = *(void *const *)(E + 0xC0);
+        Add("; list[%lu] %p priority %ld mask %08lX volume %.3f: flags %05lX, fade state %lu, attenuation %.4f, factor %.4f%s%s",
+            (unsigned long)Index, (const void *)E, (long)(int)WordAt(Entry + 4), (unsigned long)WordAt(Entry + 8), (double)FloatAt(Entry + 12),
+            (unsigned long)(WordAt(E + 0xC) & 0xFFFFF), (unsigned long)WordAt(E + 0x6A), (double)FloatAt(E + 0x22), (double)FloatAt(E + 0x26),
+            E == S ? " <- this one" : "", EntryBuffer && Watched(EntryBuffer) ? " (watched)" : "");
+    }
+    if (Leaving && (const BYTE *)(size_t)Leaving != S && ReadableMemory((const void *)(size_t)Leaving, 0x110)) {
+        const BYTE *const L = (const BYTE *)(size_t)Leaving;
+        Add("; leaving sound: flags %05lX, fade state %lu, attenuation %.4f", (unsigned long)(WordAt(L + 0xC) & 0xFFFFF), (unsigned long)WordAt(L + 0x6A), (double)FloatAt(L + 0x22));
+    }
+#undef Add
+    Log("%s", Line);
+}
+/* 0.6.66m: the seven categories' own settings and the global fade, written down when they change, whatever sound there is. The attenuation of a
+ * category is a fade the engine runs (FUN_00444610: a target and a time; with time 0 it is set at once and every sound of the category is recalculated),
+ * and a sound's volume factor is worked out only when the sound enters its list and when its category is recalculated, so the value a category holds
+ * when a sound comes in decides that sound's volume until the category changes again. A line is written when a setting other than the attenuation
+ * changes, when a fade starts or stops, and when the attenuation is set at once. */
+static struct { int Seen; DWORD Pause, Several; float Volume, Attenuation, Target, Rate, FadeOut, FadeIn; } CategorySeen[7];
+static struct { int Seen; DWORD Paused; float Attenuation, Target, Rate; } GlobalSeen;
+static void ReportCategories(const BYTE *Sys) {
+    if (!ReadableMemory(Sys + 0x680, 0x20) || !ReadableMemory(Sys + 0x6BA, 7 * 0x34 + 8)) return;
+    for (int Category = 0; Category < 7; ++Category) {
+        const BYTE *const Block = Sys + 0x6BA + Category * 0x34;
+        const DWORD Pause = WordAt(Block), Several = WordAt(Block + 4);
+        const float Volume = FloatAt(Block + 8), Attenuation = FloatAt(Block + 0xC), Target = FloatAt(Block + 0x10), Rate = FloatAt(Block + 0x14),
+                    FadeOut = FloatAt(Block + 0x1C), FadeIn = FloatAt(Block + 0x20);
+        __typeof__(CategorySeen[0]) *const Seen = &CategorySeen[Category];
+        if (!Seen->Seen || Seen->Pause != Pause || Seen->Several != Several || Seen->Volume != Volume || Seen->Target != Target || Seen->Rate != Rate ||
+            Seen->FadeOut != FadeOut || Seen->FadeIn != FadeIn || (Rate == 0.0f && Seen->Attenuation != Attenuation))
+            Log("[watch] category %d: volume %.3f, attenuation %.4f -> %.4f at %.4f/s, fade out %.2f s, fade in %.2f s, paused %lu, %s, %lu in the list%s",
+                Category, (double)Volume, (double)Attenuation, (double)Target, (double)Rate, (double)FadeOut, (double)FadeIn, (unsigned long)Pause,
+                Several ? "several at once" : "one at a time", (unsigned long)WordAt(Block + 0x30), Seen->Seen ? "" : " (first seen)");
+        *Seen = (__typeof__(*Seen)){ 1, Pause, Several, Volume, Attenuation, Target, Rate, FadeOut, FadeIn };
+    }
+    const float Attenuation = FloatAt(Sys + 0x692), Target = FloatAt(Sys + 0x696), Rate = FloatAt(Sys + 0x69A);
+    const DWORD Paused = WordAt(Sys + 0x82E);
+    if (!GlobalSeen.Seen || GlobalSeen.Paused != Paused || GlobalSeen.Target != Target || GlobalSeen.Rate != Rate || (Rate == 0.0f && GlobalSeen.Attenuation != Attenuation))
+        Log("[watch] all sounds: attenuation %.4f -> %.4f at %.4f/s, paused %lu%s", (double)Attenuation, (double)Target, (double)Rate, (unsigned long)Paused, GlobalSeen.Seen ? "" : " (first seen)");
+    GlobalSeen = (__typeof__(GlobalSeen)){ 1, Paused, Attenuation, Target, Rate };
+}
+/* ================================================================ [Audio] FixCombatMusic (Ties That Bind, 0.6.66n)
+ *
+ * The combat music of an enemy wave ("Combat Music", sound category 2, priority 5) is silent until the event ends. The log of two runs says why: the
+ * category's attenuation stands at 1.0 (silence) from the moment the level music of category 1 has faded out, and the music comes in with its volume
+ * worked out against that, 0 (the engine works a sound's volume out when the sound enters its list and again only when its category changes). What
+ * raises the category is the start of a scripted sequence, FUN_00454F60, which gives it 0.5 over half a second (FUN_00444610 with 0.5 and 0.5) and the
+ * end of the sequence, FUN_00455350, which gives it back its 1.0 over the same half second: so the combat music is heard for as long as a sequence
+ * runs, and the wave music's own request (flags 1, no fade) never raises it. On the PS2 and the Xbox the music of the wave is heard from its start.
+ *
+ * The fix does what the game itself does for the category: when a sound is in category 2's list and the category is at 1.0, it gives the category 0.5 over
+ * half a second (the values of the sequence's own call), and when the list is empty again it gives the category its 1.0 back the same way, so a
+ * sequence that comes later finds it where it always found it. */
+static int FixCombatMusic = 1;
+static int CombatMusicRaised;
+typedef void (ThisCall *CategoryAttenuationFunctionType)(void *System, int Category, float Target, float Seconds);
+#define CombatMusicCategory 2
+static void FixCombatMusicNow(void *System) {
+    if (!FixCombatMusic || !A->CategoryAttenuation || !System) return;
+    const BYTE *const Sys = System;
+    const BYTE *const Block = Sys + 0x6BA + CombatMusicCategory * 0x34;
+    if (!ReadableMemory(Block, 0x34)) return;
+    const DWORD Count = WordAt(Block + 0x30);
+    const float Target = FloatAt(Block + 0x10);
+    const CategoryAttenuationFunctionType Set = (CategoryAttenuationFunctionType)(size_t)A->CategoryAttenuation;
+    if (Count > 0 && Count < 64 && Target >= 0.999f) {
+        Set(System, CombatMusicCategory, 0.5f, 0.5f);
+        CombatMusicRaised = 1;
+        Log("[audio] FixCombatMusic: a sound is in category %d and the category is silent (attenuation %.4f -> %.4f): given 0.5 over 0.5 s, as a scripted sequence gives it",
+            CombatMusicCategory, (double)FloatAt(Block + 0xC), (double)Target);
+    } else if (CombatMusicRaised && Count == 0) {
+        CombatMusicRaised = 0;
+        if (Target < 0.999f) {
+            Set(System, CombatMusicCategory, 1.0f, 0.5f);
+            Log("[audio] FixCombatMusic: category %d has no sound left: given its 1.0 back over 0.5 s", CombatMusicCategory);
+        }
+    }
+}
+static void ThisCall SoundStep(void *System, void *Sound) {
+    OriginalSoundStep(System, Sound);
+    FixCombatMusicNow(System);
+    if (!WatchSoundCount) return;
+    ReportCategories(System);
+    ReportMusicState(System, Sound);
+}
+static void WatchSoundSteps(void) {
+    if ((!WatchSoundCount && !FixCombatMusic) || !A->StepCall) return;
+    const DWORD Relative = A->StepFunction - (A->StepCall + 5);
+    const BYTE Expected[5] = { 0xE8, (BYTE)Relative, (BYTE)(Relative >> 8), (BYTE)(Relative >> 16), (BYTE)(Relative >> 24) };
+    if (!BytesAre(A->StepCall, Expected, sizeof Expected)) { Log("Audio: the per-frame call at 0x%lX is not the one expected: the music's list is not watched", (unsigned long)A->StepCall); return; }
+    if (OriginalSoundStep) return;   /* already in */
+    OriginalSoundStep = (SoundStepFunctionType)(size_t)A->StepFunction;
+    const DWORD Ours = (DWORD)(size_t)SoundStep - (A->StepCall + 5);
+    const BYTE New[5] = { 0xE8, (BYTE)Ours, (BYTE)(Ours >> 8), (BYTE)(Ours >> 16), (BYTE)(Ours >> 24) };
+    Log("Audio: the function that settles each sound in its category (0x%lX) watched (for [Debug] sWatchSound and the combat music fix): %s", (unsigned long)A->StepFunction,
+        WriteCode(A->StepCall, New, sizeof New) ? "ok" : "FAILED");
+}
+
 static void WatchPlayRequests(const DWORD *Vtable);
 static void ReportSoundSystem(void) {
     const HMODULE Rfl = RflModule();
@@ -1437,6 +1674,8 @@ static void ReportSoundSystem(void) {
         Log("Audio: the sound system's %s is %s", Methods[Index].What, Name);
     }
     WatchPlayRequests(Vtable);
+    WatchEngineVolume();
+    WatchSoundSteps();
 }
 
 /* ================================================================ What the engine asks for ([Debug] LogAllSounds)
@@ -1712,13 +1951,59 @@ static void WatchDevice(IDirectSound8 *Device) {
     BufferHooked = WriteCode((DWORD)&Vtable[3], &(DWORD){ (DWORD)CreateSoundBuffer }, 4);
     Log("Audio: sound buffers watched (DirectSound vtable): %s", BufferHooked ? "ok" : "FAILED");
 }
+/* [Audio] AudioDevice: the name of the playback device the sound goes to, as DirectSound lists it (the launcher offers
+ * the list). The game asks for the default device; when a device is named here, the GUID of the device whose description
+ * is that name takes its place. Under DSOAL the list is the OpenAL one, so the same name works there. A name that no
+ * device has leaves the game's own choice, and the log says so. Empty = the game's own choice. */
+static wchar_t DeviceWanted[256];
+typedef HRESULT (WINAPI *EnumerateWideType)(LPDSENUMCALLBACKW, LPVOID);
+typedef struct { GUID Exact, Partial; int HaveExact, HavePartial; } DeviceSearch;
+
+static void LowerWide(const wchar_t *From, wchar_t *To, size_t Room) {
+    size_t Index = 0;
+    for (; From[Index] && Index + 1 < Room; Index++) To[Index] = (wchar_t)towlower(From[Index]);
+    To[Index] = 0;
+}
+
+static BOOL CALLBACK DeviceFound(LPGUID Guid, LPCWSTR Description, LPCWSTR Module, LPVOID Context) {
+    DeviceSearch *Search = (DeviceSearch *)Context;
+    (void)Module;
+    if (!Guid || !Description) return TRUE;                  /* the entry for the default device has no GUID */
+    wchar_t Have[256], Want[256];
+    LowerWide(Description, Have, 256);
+    LowerWide(DeviceWanted, Want, 256);
+    if (wcscmp(Have, Want) == 0) { Search->Exact = *Guid; Search->HaveExact = 1; return FALSE; }
+    if (!Search->HavePartial && wcsstr(Have, Want)) { Search->Partial = *Guid; Search->HavePartial = 1; }
+    return TRUE;
+}
+
+static LPCGUID ChooseDevice(LPCGUID Asked, GUID *Storage) {
+    static int Told;
+    if (!DeviceWanted[0]) return Asked;
+    HMODULE Module = GetModuleHandleA("dsound.dll");
+    EnumerateWideType Enumerate = Module ? (EnumerateWideType)(void *)GetProcAddress(Module, "DirectSoundEnumerateW") : NULL;
+    DeviceSearch Search = { 0 };
+    if (Enumerate) Enumerate(DeviceFound, &Search);
+    const GUID *Found = Search.HaveExact ? &Search.Exact : Search.HavePartial ? &Search.Partial : NULL;
+    if (!Told) {
+        Told = 1;
+        Log("Audio: [Audio] AudioDevice=\"%ls\": %s", DeviceWanted, Found ? (Search.HaveExact ? "the device is used" : "no device has exactly that name; the first whose name contains it is used")
+                                                                          : Enumerate ? "NO device has that name; the game's own choice is kept" : "DirectSoundEnumerateW could not be found; the game's own choice is kept");
+    }
+    if (!Found) return Asked;
+    *Storage = *Found;
+    return Storage;
+}
+
 static HRESULT WINAPI Create8(LPCGUID Device, LPDIRECTSOUND8 *Out, LPUNKNOWN Outer) {
-    const HRESULT Result = OriginalCreate8(Device, Out, Outer);
+    GUID Chosen;
+    const HRESULT Result = OriginalCreate8(ChooseDevice(Device, &Chosen), Out, Outer);
     if (SUCCEEDED(Result) && Out) WatchDevice(*Out);
     return Result;
 }
 static HRESULT WINAPI Create(LPCGUID Device, LPDIRECTSOUND8 *Out, LPUNKNOWN Outer) {
-    const HRESULT Result = OriginalCreate(Device, Out, Outer);
+    GUID Chosen;
+    const HRESULT Result = OriginalCreate(ChooseDevice(Device, &Chosen), Out, Outer);
     if (SUCCEEDED(Result) && Out) WatchDevice(*Out);
     return Result;
 }
@@ -1827,6 +2112,11 @@ void RiotAudioApply(void) {
     if (CurrentGame == GameUnknown) return;
     A = &Addresses[CurrentGame];
     LogAudio = IniInt("Debug", "LogAudio", 0);
+    {
+        char Name[512];
+        IniText("Audio", "AudioDevice", "", Name, sizeof Name);
+        if (!MultiByteToWideChar(CP_UTF8, 0, Name, -1, DeviceWanted, 256)) DeviceWanted[0] = 0;
+    }
     AudibleDistance = IniFloat("Audio", "AudibleDistance", 1000000.0f);
     if (AudibleDistance != 0.0f && !(AudibleDistance >= 1000.0f && AudibleDistance <= 1.0e9f)) {
         Log("Audio.AudibleDistance=%g is invalid (use 1000 to 1000000000, or 0)", AudibleDistance);
@@ -1838,6 +2128,7 @@ void RiotAudioApply(void) {
         Log("Audio.AudibleDistance: not available in this game yet (its limit has not been found)");
     FixUnplacedSounds = IniInt("Audio", "FixUnplacedSounds", 1);
     FixVoiceEndDelay = IniInt("Audio", "FixVoiceEndDelay", 1);
+    FixCombatMusic = IniInt("Audio", "FixCombatMusic", 1);
     FixVoiceEndDelayNow();
     FixSoundTailHold = IniInt("Audio", "FixSoundTailHold", 1);
     FixSoundTailHoldNow();
@@ -1849,11 +2140,11 @@ void RiotAudioApply(void) {
     SoftwareBuffers = IniInt("Audio", "SoftwareBuffers", 1);
     CarryEngineReverb = IniInt("Audio", "CarryEngineReverb", 1);
     EngineReverbOverEax = IniInt("Audio", "EngineReverbThroughEax", 1);
-    EngineReverbBoost = IniInt("Audio", "EngineReverbBoost", 2500);
+    EngineReverbBoost = IniInt("Audio", "EngineReverbBoost", 1000);
     LogReverbWrites = IniInt("Debug", "LogReverbWrites", 0);
     if (EngineReverbBoost) Log("Audio: the game's reverb level is raised by %d mB before it goes to EAX ([Audio] EngineReverbBoost)", EngineReverbBoost);
     /* [Debug] WatchSound takes the sizes of up to eight sounds, separated by commas. */
-    char Sizes[128]; GetPrivateProfileStringA("Debug", "WatchSound", "", Sizes, sizeof Sizes, IniPath);
+    char Sizes[128]; IniText("Debug", "WatchSound", "", Sizes, sizeof Sizes);
     for (const char *At = Sizes; *At && WatchSoundCount < 8; ) {
         while (*At == ' ' || *At == ',') At++;
         if (*At < '0' || *At > '9') break;
@@ -1864,7 +2155,7 @@ void RiotAudioApply(void) {
     /* These two patch the game's own code, so they are applied once and are not part of the loop above - an earlier
      * edit of this file left them inside it, where an empty [Debug] WatchSound meant they never ran at all. */
     static int GateDone;
-    if (!GateDone && IniTestInt("Audio", "EngineReverb", 0)) {
+    if (!GateDone && IniInt("Audio", "EngineReverb", 0)) {
         GateDone = 1;
         if (!A->EffectGateClear) Log("Audio.EngineReverb: this game already asks for reverb by itself");
         else {
@@ -1901,24 +2192,28 @@ void RiotAudioApply(void) {
     }
     if (LogAudio) WatchSoundOwners();
     if (LogAudio) WatchSoundStopRequests();
-    VolumeFloor = IniTestInt("Audio", "VolumeFloor", 0);
+    VolumeFloor = IniInt("Audio", "VolumeFloor", 0);
     if (VolumeFloor > 0) VolumeFloor = 0;
     if (VolumeFloor < -10000) VolumeFloor = -10000;
     RiotTimingOnFrame(MeasureFrame);
     if (VolumeFloor) Log("Audio: volume floor %ld (a test: sounds the engine silences are raised to it)", VolumeFloor);
-    char Name[32]; GetPrivateProfileStringA("Audio", "Reverb", "off", Name, sizeof Name, IniPath);
+    char Name[32]; IniText("Audio", "Reverb", "off", Name, sizeof Name);
+    if (CurrentGame == GamePIH) {   /* 0.6.52c: The Suffering always has the stone corridor; the ini's value is not read (the launcher does not show it) */
+        if (_stricmp(Name, "stonecorridor")) Log("Audio: [Audio] sReverb=%s is ignored in The Suffering: the environment is stonecorridor", Name);
+        snprintf(Name, sizeof Name, "stonecorridor");
+    }
     for (size_t Index = 0; Index < sizeof ReverbPresets / sizeof *ReverbPresets; Index++)
         if (!_stricmp(Name, ReverbPresets[Index].Name)) { Reverb = 1; ReverbPreset = (int)Index; ReverbSettings = ReverbPresets[Index].Settings; }
     if (!Reverb && _stricmp(Name, "off") && _stricmp(Name, "0"))
         Log("Audio.Reverb=%s is not one of the environments (see RiotFix.ini)", Name);
     if (Reverb) {
-        char Which[16]; GetPrivateProfileStringA("Audio", "ReverbSounds", "3d", Which, sizeof Which, IniPath);
+        char Which[16]; IniText("Audio", "ReverbSounds", "3d", Which, sizeof Which);
         ReverbEverySound = !_stricmp(Which, "all");
         ReverbShortSounds = IniInt("Audio", "ReverbShortSounds", 0);
         ReverbSettings.lRoom = IniInt("Audio", "ReverbLevel", ReverbSettings.lRoom);
         if (ReverbSettings.lRoom > 0) ReverbSettings.lRoom = 0;
         if (ReverbSettings.lRoom < -10000) ReverbSettings.lRoom = -10000;
-        char Key[16]; GetPrivateProfileStringA("Audio", "ReverbCycleKey", "", Key, sizeof Key, IniPath);
+        char Key[16]; IniText("Audio", "ReverbCycleKey", "", Key, sizeof Key);
         if (Key[0] == 'F' || Key[0] == 'f') {
             const int Number = atoi(Key + 1);
             if (Number >= 1 && Number <= 12) ReverbCycleKey = VK_F1 + Number - 1;

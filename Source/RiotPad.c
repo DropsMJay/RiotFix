@@ -44,7 +44,7 @@
 #include "RiotPad.h"
 #include "RiotButtons.h"
 #include "RiotSdl.h"
-#include "RiotTiming.h"
+#include "RiotSystem.h"
 #include "RiotInput.h"
 #include <string.h>
 #include <stdio.h>
@@ -156,7 +156,7 @@ static char MovedArray[0x28 * 8];                   /* the array's new home, roo
 static float SdlNow[PadInputCount];   /* the pad as RiotFix reads it every frame, for the watch below */
 static int SwapSticks, InvertMoveX, InvertMoveY, InvertLookX, InvertLookY;
 static float PadDeadZone = 6000.0f / 32767.0f;
-static int PadOn, Watching, MenuExtras = 1, Bindings = 1, BindGroups = 31, AnalogWalk = 1;
+static int PadOn, Watching, Bindings = 1, BindGroups = 31, AnalogWalk = 1;
 
 /* What the Xbox build multiplies a motor level by before it hands it to XInput (the float at its 0x2A7F80), instead
  * of the 65535 a full motor would be. See SlotRumble. */
@@ -296,8 +296,8 @@ static const PadBinding CommonRows[] = {
      * its accept button and Start (both of them, in the Xbox table). Without it the pad could move through a menu
      * and not open anything.
      * These four are the ones 0.3.8 added, and they are the only difference between the last build that played a
-     * whole level and the ones that crash in the engine's screen walk. [Controller] MenuExtras=0 leaves them out,
-     * which is the one controlled test that tells a record-count problem apart from a record-content one. */
+     * whole level and the ones that crash in the engine's screen walk (the test switch MenuExtras that told the two
+     * causes apart was taken out in 0.6.52c: the rows are always installed). */
     { 0x3FC, PadSouth, RoleMenuExtra }, { 0x3FC, PadStart, RoleMenuExtra },
     /* The right stick scrolls a long list, where the mouse would use its wheel. */
     { 0x3F2, PadRightUp, RoleMenuExtra }, { 0x3F3, PadRightDown, RoleMenuExtra },
@@ -313,6 +313,12 @@ static const PadBinding CommonRows[] = {
     { 0x43F, PadDpadLeft, RolePlain }, { 0x440, PadDpadRight, RolePlain },    /* the weapon in hand */
     { 0x441, PadDpadUp, RolePlain }, { 0x442, PadDpadDown, RolePlain },       /* the thrown weapon */
     { 0x42E, PadDpadAny, RolePlain },         /* the inventory */
+    /* Moving inside the weapon screen: the keyboard's arrows ask for 0x420 (Up), 0x421 (Down), 0x422 (Left) and 0x423
+     * (Right), measured with [Debug] LogActions in 0.6.52g (counted by the screen function at Suffering.rfl 0x5AB82 to
+     * 0x5AC04, one question each, one count per press). The pad had no row for them, so only the d-pad's 0x43F to 0x442
+     * (the weapon and the thrown weapon cycling) reached the game, and the vertical move never did. */
+    { 0x420, PadDpadUp, RolePlain }, { 0x421, PadDpadDown, RolePlain },
+    { 0x422, PadDpadLeft, RolePlain }, { 0x423, PadDpadRight, RolePlain },
     { 0, 0, 0 },
 };
 
@@ -324,7 +330,7 @@ static const PadLayout *PadMap = &Layouts[0];
  * empty value gives 0. A value that does not hold exactly Count ids is refused (0) and logged. */
 static int ReadIdList(const char *Key, const char *Default, DWORD *Ids, int Count) {
     char Text[96];
-    GetPrivateProfileStringA("Controller", Key, Default, Text, sizeof Text, IniPath);
+    IniText("Controller", Key, Default, Text, sizeof Text);
     int Read = 0;
     for (const char *At = Text; *At && Read < Count;) {
         char *Stop;
@@ -381,14 +387,13 @@ static void BuildRows(void) {
         if (Buttons[Index].Input != NoInput)
             BuiltRows[Out++] = (PadBinding){ Buttons[Index].Action, Buttons[Index].Input, RolePlain };
     if (Shared) for (const PadBinding *Row = CommonRows; Row->Action; Row++) {
-        if (Row->Role == RoleMenuExtra && !MenuExtras) continue;
         BuiltRows[Out++] = *Row;
     }
     /* The position of the view on the map screen. Its update (Suffering.rfl 0x26800) reads two pairs of analog actions
      * besides the zoom, 0x3F6/0x3F7 and 0x3F8/0x3F9 (mode 1, the same set as the zoom), and moves the picture by
      * them. That they are the four directions, and which pair is vertical, is a deduction; [Controller] MapPan (up,
      * down, left, right; empty = off) corrects the order without a new build. */
-    if (Shared && MenuExtras) {
+    if (Shared) {
         DWORD PanIds[4];
         if (ReadIdList("MapPan", "0x3F6,0x3F7,0x3F8,0x3F9", PanIds, 4) == 4) {
             BuiltRows[Out++] = (PadBinding){ PanIds[0], PadLeftUp, RolePlain };
@@ -421,8 +426,7 @@ static DWORD TtbLook[4];
 
 static int IniNumber(const char *Key, int Default) {
     char Text[32];
-    GetPrivateProfileStringA("Controller", Key, "", Text, sizeof Text, IniPath);
-    return Text[0] ? (int)strtol(Text, NULL, 0) : Default;
+    return IniFind("Controller", 'i', Key, Text, sizeof Text) ? (int)strtol(Text, NULL, 0) : Default;   /* whole numbers, decimal or 0x hexadecimal */
 }
 
 /* Ties That Bind's own layouts: the five of each console, read off the Controller Settings screens (Docs/PadPort.md
@@ -474,7 +478,7 @@ static void BuildRowsTtb(void) {
     const int Sideways = (BindGroups & 16) != 0;
     TtbAttack = IniNumber("TtbAttack", 0x3E9);
     char Look[96];
-    GetPrivateProfileStringA("Controller", "TtbLook", "0x401,0x402,0x3F9,0x3FA", Look, sizeof Look, IniPath);
+    IniText("Controller", "TtbLook", "0x401,0x402,0x3F9,0x3FA", Look, sizeof Look);
     TtbLookCount = 0;
     for (const char *At = Look; *At && TtbLookCount < 4;) {
         char *End;
@@ -570,7 +574,7 @@ static void BuildRowsTtb(void) {
            either one without a new build. */
         {
             char Pan[64];
-            GetPrivateProfileStringA("Controller", "TtbPan", "0x414,0x415,0x416,0x417", Pan, sizeof Pan, IniPath);
+            IniText("Controller", "TtbPan", "0x414,0x415,0x416,0x417", Pan, sizeof Pan);
             DWORD PanIds[4];
             int PanCount = 0;
             for (const char *At = Pan; *At && PanCount < 4;) {
@@ -588,7 +592,7 @@ static void BuildRowsTtb(void) {
             }
         }
         char Zoom[48];
-        GetPrivateProfileStringA("Controller", "TtbZoom", "0x410,0x411", Zoom, sizeof Zoom, IniPath);
+        IniText("Controller", "TtbZoom", "0x410,0x411", Zoom, sizeof Zoom);
         char *End;
         const long ZoomUp = strtol(Zoom, &End, 0);
         if (End != Zoom && *End == ',') {
@@ -971,7 +975,7 @@ static const struct { DWORD Key; unsigned char Pad; } SecondMirror[] = {
     { 0x1C, PadSouth }, { 0x9C, PadSouth },   /* Enter and the numeric pad's Enter */
     { 0x01, PadStart },                       /* Escape */
 };
-static int TtbSecondTable = 1;
+static int TtbSecondTable = 1;   /* [Controller] TtbSecondTable */
 static void *OurSecond;
 
 static int MirroredPad(const ControlRecord *Record) {
@@ -994,7 +998,7 @@ static void InstallSecondTable(void) {
         if (MirroredPad(RecordAt(Live, Count)) >= 0) Extra++;
         Count++;
     }
-    if (!Extra) { Log("Controller: the second table (%d records) holds no record of Enter or Escape, so it is left alone", Count); return; }
+    if (!Extra) { Log("Controller: the second table (%d records) holds no record of the keys that are mirrored, so it is left alone", Count); return; }
     ControlRecord *Built = (ControlRecord *)OwnAllocate(0, (size_t)(Count + Extra + 1) * A->RecordSize);
     if (!Built) return;
     int Out = 0;
@@ -1012,7 +1016,8 @@ static void InstallSecondTable(void) {
     memcpy(RecordAt(Built, Out), RecordAt(Live, Count), A->RecordSize);
     OurSecond = Built;
     *Slot = Built;
-    Log("Controller: the second table (%d records) has %d record(s) of the pad beside Enter's and Escape's", Count, Extra);
+    Log("Controller: the second table (%d records) has %d record(s) of the pad beside the keyboard's (%s)", Count, Extra,
+        CurrentGame == GamePIH ? "the arrows" : "Enter and Escape");
 }
 
 static void ReportWatch(void);
@@ -1035,13 +1040,6 @@ static void ReportWatch(void);
  * is checked every frame rather than once, in the same place the records are. Nothing else is disturbed: the
  * slots were empty, and the mixer skips a slot of -1 on its own. */
 static int RumbleWanted = 1, RumbleListed, RumbleSaid;
-
-static int Readable(const void *At, size_t Size) {
-    MEMORY_BASIC_INFORMATION Info;
-    if (!At || !VirtualQuery(At, &Info, sizeof Info) || Info.State != MEM_COMMIT) return 0;
-    if (Info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return 0;
-    return (size_t)((const char *)Info.BaseAddress + Info.RegionSize - (const char *)At) >= Size;
-}
 
 /* What a name row carries, read out of the executable's own tables.
  *
@@ -1250,7 +1248,10 @@ static void NamePadButtonsOurselves(void) {
         Ok ? "2/2 call sites" : "FAILED (a call site is not the one expected)");
 }
 
+static void KeepHintToThePad(void);
+
 static void KeepSdlReading(void) {
+    KeepHintToThePad();
     SettleTheButtonFamily();
     RiotSdlReadPad();
     ReadPad(SdlNow);       /* the pad as it is now, whether or not the engine is reading it */
@@ -1423,6 +1424,18 @@ static const HintListPatch TtbHintListPatches[] = {
     { 0x40EDF6, 5, 0, 0, { 0xBB, 0x02, 0, 0, 0 },             { 0xBB, HintListDevices, 0, 0, 0 } },
 };
 
+static int HintsOpenToPad;   /* the guard's limit is ours to move: 3 while a pad is open, 2 (the engine's own two) otherwise */
+
+static void KeepHintToThePad(void) {
+    static int Limit;
+    if (!HintsOpenToPad) return;
+    const unsigned char Want = RiotSdlHasPad() ? HintListDevices : 2;
+    if (Want == Limit) return;
+    if (!WriteCode(HintGuards[CurrentGame].At + 2, &Want, 1)) return;
+    Limit = Want;
+    Log("Controller: hints %s the pad's buttons now (a pad is %s)", Want == 2 ? "leave out" : "name", Want == 2 ? "not connected" : "connected");
+}
+
 static void OpenHintsToThePad(void) {
     if (!PadInHints || CurrentGame == GameUnknown) return;
     const HintListPatch *const HintListPatches = CurrentGame == GameTTB ? TtbHintListPatches : PihHintListPatches;
@@ -1452,8 +1465,11 @@ static void OpenHintsToThePad(void) {
             return;
         }
     }
-    /* The guard can now let the pad through: what it refuses is what is really past the end. */
-    if (HintGuardApplied) { const unsigned char End = HintListDevices; WriteCode(HintGuards[CurrentGame].At + 2, &End, 1); }
+    /* The guard can now let the pad through: what it refuses is what is really past the end. It lets it through only
+     * while a pad is there (KeepHintToThePad, every frame): the pad's bindings are in the table whether or not there
+     * is a pad, and a hint that listed them without one read "Use <No Mapping>, Mouse4, Enter or E". */
+    HintsOpenToPad = HintGuardApplied;
+    KeepHintToThePad();
     Log("Controller: the hint lists moved out of the expander's frame to %p, with room for %d devices, so a pad "
         "can be named in a hint: %d sites", (void *)HintLists, HintListDevices, (int)Count);
 }
@@ -1478,8 +1494,8 @@ void RiotPadApply(void) {
     PadDeadZone = (float)IniInt("Controller", "DeadZone", 6000) / 32767.0f;
     if (PadDeadZone < 0.0f || PadDeadZone > 0.9f) PadDeadZone = 6000.0f / 32767.0f;
     char Wanted[64];
-    GetPrivateProfileStringA("Controller", "Layout", CurrentGame == GameTTB ? TtbLayouts[0].Name : Layouts[0].Name,
-                             Wanted, sizeof Wanted, IniPath);
+    IniText("Controller", "Layout", CurrentGame == GameTTB ? TtbLayouts[0].Name : Layouts[0].Name,
+                             Wanted, sizeof Wanted);
     if (CurrentGame != GameTTB) {
         for (size_t Index = 0; Index < sizeof Layouts / sizeof *Layouts; Index++)
             if (!_stricmp(Wanted, Layouts[Index].Name)) PadMap = &Layouts[Index];
@@ -1490,12 +1506,10 @@ void RiotPadApply(void) {
     if (!Bindings) Log("Controller: the pad is a device of the engine but nothing is bound to it ([Controller] "
                        "Bindings=0), which is the port as it stood before any record was installed");
     RumbleWanted = IniInt("Controller", "Rumble", 1);
-    if (CurrentGame == GameTTB) {
-        /* Ties That Bind: the device and its bindings. Rumble is the same mechanism as The Suffering's: the mixer
-         * (0x4108F0) reads the list at manager+0x6C with its length at +0x74 (0x410B51-0x410B60) and calls the
-         * device's slot 19 (call [edx+0x4C], 0x410BAE) with the same three-word array. */
-        TtbSecondTable = IniInt("Controller", "TtbSecondTable", 1);
-    }
+    TtbSecondTable = IniInt("Controller", "TtbSecondTable", 1);
+    /* Ties That Bind's rumble is the same mechanism as The Suffering's: the mixer (0x4108F0) reads the list at manager+0x6C
+     * with its length at +0x74 (0x410B51-0x410B60) and calls the device's slot 19 (call [edx+0x4C], 0x410BAE) with the same
+     * three-word array. */
     AnalogWalk = IniInt("Controller", "AnalogWalk", 1);
     if (!AnalogWalk) Log("Controller: the stick always runs ([Controller] AnalogWalk=0)");
     FixHintDeviceList = IniInt("Controller", "FixHintDeviceList", 1);
@@ -1503,7 +1517,7 @@ void RiotPadApply(void) {
     PadInHints = IniInt("Controller", "PadInHints", 1);
     {
         char Family[32];
-        GetPrivateProfileStringA("Controller", "ButtonNames", "auto", Family, sizeof Family, IniPath);
+        IniText("Controller", "ButtonNames", "auto", Family, sizeof Family);
         ButtonFamilyAsked = -1;
         NameButtons = _stricmp(Family, "off") != 0;
         for (int Index = 0; Index < FamilyCount; Index++)
@@ -1518,9 +1532,6 @@ void RiotPadApply(void) {
             "camera %s, buttons %s, shared %s, sideways %s", BindGroups, (BindGroups & 1) ? "yes" : "no",
             (BindGroups & 2) ? "yes" : "no", (BindGroups & 4) ? "yes" : "no", (BindGroups & 8) ? "yes" : "no",
             (BindGroups & 16) ? "yes" : "no");
-    MenuExtras = IniTestInt("Controller", "MenuExtras", 1);
-    if (!MenuExtras) Log("Controller: going into a menu item and scrolling a list are left unbound ([Controller] "
-                         "MenuExtras=0), which takes the pad back to the rows of 0.3.7");
     if (CurrentGame == GameTTB) {
         for (size_t Index = 0; Index < sizeof TtbLayouts / sizeof *TtbLayouts; Index++)
             if (!_stricmp(Wanted, TtbLayouts[Index].Name)) TtbMap = &TtbLayouts[Index];

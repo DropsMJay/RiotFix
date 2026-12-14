@@ -1,0 +1,48 @@
+; The glow of one point light in the air (0.6.58a): for each pixel, the light of the light that the view ray scatters on its way from the camera to the scene's depth (or to a cap, for the sky).
+; The scatter density around the light is e^3 / (d^2 + e^2)^1.5, which integrates in closed form along a straight ray (no atan, no loop): with u the distance along the ray from the point closest to
+; the light, q^2 = b^2 + e^2 (b = the ray's distance to the light), the integral is (g(T - t0) - g(-t0)) / q^2 with g(u) = u / sqrt(u^2 + q^2). Scaled so that a ray through the light's centre and out
+; the other side gives 1. e^2 = the light's strength / 2 (where the game stops the light from growing, it clamps at 2), times the .ini's radius squared.
+; s0 = the INTZ depth. c0 = (A, B, 0, 1); c1 = (2 / sx, -2 / sy, -1 / sx, 1 / sy); c2 = the light in view space; c3 = (e^2, 0.5, 0, depth value of the cap); c4 = the light's colour times the gain.
+ps_2_x
+dcl t0.xy
+dcl_2d s0
+texld r0, t0, s0
+mov r6, c3
+min r0.x, r0.x, r6.w
+mov r9, c1
+mad r3.x, t0.x, r9.x, r9.z
+mad r3.y, t0.y, r9.y, r9.w
+mov r3.z, c0.w
+mov r3.w, c0.w
+dp3 r2.x, r3, r3
+rsq r2.y, r2.x
+rcp r2.z, r2.y
+mov r4, c2
+dp3 r5.x, r4, r3
+mul r5.x, r5.x, r2.y
+dp3 r5.y, r4, r4
+mad r5.z, -r5.x, r5.x, r5.y
+max r5.z, r5.z, r6.z
+add r5.z, r5.z, r6.x
+add r1.x, r0.x, -c0.x
+rcp r1.x, r1.x
+mul r1.x, r1.x, c0.y
+mul r1.y, r1.x, r2.z
+add r7.x, r1.y, -r5.x
+mul r7.y, r7.x, r7.x
+add r7.y, r7.y, r5.z
+rsq r7.y, r7.y
+mul r7.x, r7.x, r7.y
+mul r8.x, r5.x, r5.x
+add r8.x, r8.x, r5.z
+rsq r8.x, r8.x
+mul r8.x, r8.x, r5.x
+add r7.x, r7.x, r8.x
+rcp r8.y, r5.z
+mul r8.y, r8.y, r6.x
+mul r8.y, r8.y, r6.y
+mul r7.x, r7.x, r8.y
+max r7.x, r7.x, r6.z
+mov r9, c4
+mul r0, r9, r7.x
+mov oC0, r0

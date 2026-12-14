@@ -1,0 +1,27 @@
+; Ambient occlusion probe (position), written by Tools/MakeAO.py: the game makes these when the whole shader is refused, to log which part Direct3D dislikes.
+ps_2_x
+dcl t0.xy
+dcl_2d s0
+mov r11, c1
+mov r7, c0
+mov r9, c2
+mov r5, c3
+mul r10.z, r9.x, r5.w
+mul r10.w, r9.y, r5.w
+add r10.z, t0.x, -r10.z
+add r10.w, t0.y, -r10.w
+mov r7.x, r10.z
+mov r7.y, r10.w
+texld r3, r7, s0
+mov r10.y, r3.x
+min r8.x, r3.x, c6.w
+add r8.x, r8.x, -c0.x
+rcp r8.x, r8.x
+mul r8.x, r8.x, c0.y
+mad r0.x, r10.z, r11.x, r11.z
+mad r0.y, r10.w, r11.y, r11.w
+mov r0.z, c0.w
+mul r0.xyz, r0, r8.x
+mov r3.x, r0.z
+mov r0, r3.x
+mov oC0, r0

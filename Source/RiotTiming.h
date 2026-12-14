@@ -6,7 +6,7 @@
 #ifndef RiotTimingHeader
 #define RiotTimingHeader
 
-/* Reads [Timing] from RiotFix.ini and applies the fixes to CurrentGame. */
+/* Reads [Video] MaxFrameRate and [General] FixLoadingDeadlock from RiotFix.ini and applies the fixes to CurrentGame. */
 void RiotTimingApply(void);
 
 /* Functions run once per frame, before the game's frame function (registered before RiotTimingApply runs). */

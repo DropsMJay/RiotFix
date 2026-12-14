@@ -63,12 +63,14 @@ void LogClose(void) {
     if (LogFile) { fclose(LogFile); LogFile = NULL; }
 }
 
+static int IniLookup(const char *Section, char Type, const char *Key, char *Buffer, DWORD Size);
+
 /* [Debug] LogTime=1: every line starts with the milliseconds since the first line, so a pause the player hears can be
  * measured in the log instead of guessed (the log has no other clock). Read once, the first time the .ini is known. */
 void Log(const char *Format, ...) {
     static int Stamped = -1;
     static DWORD Start;
-    if (Stamped < 0 && IniPath[0]) { Stamped = GetPrivateProfileIntA("Debug", "LogTime", 0, IniPath) != 0; Start = GetTickCount(); }
+    if (Stamped < 0 && IniPath[0]) { char Value[16]; Stamped = IniLookup("Debug", 'i', "LogTime", Value, sizeof Value) && atoi(Value) != 0; Start = GetTickCount(); }
     EnterCriticalSection(&LogLock);
     FILE *File = LogFile ? LogFile : fopen(LogPath, "a");
     if (File) {
@@ -93,9 +95,27 @@ void RotateLogs(const char *Folder) {
 }
 
 /* ================================================================ Settings */
+/* Every setting's name starts with one lower-case letter for its type: f a number with a decimal point, i a whole number (switches too: 0 and 1), s text (a list, a
+ * name, a colour). The code asks for "DistanceScale" as a float and the .ini has "fDistanceScale". A setting is read from the section and the name the code asks
+ * for, with its letter; there is no other place or spelling that is looked at. */
+
+/* 1 when the setting is in the .ini, with its text in Buffer; 0 and an empty Buffer when it is not. */
+static int IniLookup(const char *Section, char Type, const char *Key, char *Buffer, DWORD Size) {
+    char Typed[96];
+    snprintf(Typed, sizeof Typed, "%c%s", Type, Key);
+    GetPrivateProfileStringA(Section, Typed, "", Buffer, Size, IniPath);
+    return Buffer[0] != 0;
+}
+
+int IniFind(const char *Section, char Type, const char *Key, char *Out, DWORD Room) { return IniLookup(Section, Type, Key, Out, Room); }
+
 float IniFloat(const char *Section, const char *Key, float Default) {
-    char Buffer[64]; GetPrivateProfileStringA(Section, Key, "", Buffer, sizeof Buffer, IniPath);
-    return Buffer[0] ? (float)atof(Buffer) : Default;
+    char Buffer[64];
+    return IniLookup(Section, 'f', Key, Buffer, sizeof Buffer) ? (float)atof(Buffer) : Default;
+}
+
+void IniText(const char *Section, const char *Key, const char *Default, char *Out, DWORD Room) {
+    if (!IniLookup(Section, 's', Key, Out, Room)) { strncpy(Out, Default, Room); Out[Room - 1] = 0; }
 }
 
 /* Numbers, and the words people write when a setting is a switch.
@@ -105,7 +125,7 @@ float IniFloat(const char *Section, const char *Key, float Default) {
  * spelled right, and it reads as "on". The words below are accepted for that reason. They cost nothing, because
  * each one parsed as 0 before, so no file that worked can change meaning. */
 int IniInt(const char *Section, const char *Key, int Default) {
-    char Buffer[64]; GetPrivateProfileStringA(Section, Key, "", Buffer, sizeof Buffer, IniPath);
+    char Buffer[64]; IniLookup(Section, 'i', Key, Buffer, sizeof Buffer);
     const char *Text = Buffer;
     while (*Text == ' ' || *Text == '\t') Text++;
     if (!*Text) return Default;
@@ -180,20 +200,12 @@ void AddressName(DWORD Address, char *Out, size_t Size) {
     } else snprintf(Out, Size, "?");
 }
 
-/* The options that exist to answer a question rather than to be set live in [Testing], where a player reading
- * the .ini can see at a glance that they are not settings. They were in with the rest until then, so each is
- * still looked for in the section it used to be in - an .ini written before the move keeps working, exactly as
- * [Shader] does for the settings that came out of [Display].
- *
- * Moving a key between sections is not free: the reader looks in one place, and a key that moved without the
- * reader moving with it reads as absent and takes its default. MenuExtras defaults to 1 and was set to 1, so
- * nothing would have looked wrong, which is the kind of silence worth avoiding. */
 int IniWriteInt(const char *Section, const char *Key, int Value) {
-    char Text[16]; snprintf(Text, sizeof Text, "%d", Value);
-    return WritePrivateProfileStringA(Section, Key, Text, IniPath) != 0;
+    char Text[16], Typed[96]; snprintf(Text, sizeof Text, "%d", Value); snprintf(Typed, sizeof Typed, "i%s", Key);
+    return WritePrivateProfileStringA(Section, Typed, Text, IniPath) != 0;
 }
 
-int IniTestInt(const char *Section, const char *Key, int Default) {
-    if (IniInt("Testing", Key, 0) == IniInt("Testing", Key, 1)) return IniInt("Testing", Key, 0);
-    return IniInt(Section, Key, Default);
+
+float RiotUnitsPerEditor(void) {
+    return CurrentGame == GameTTB ? 1.0f : 2048.0f;
 }

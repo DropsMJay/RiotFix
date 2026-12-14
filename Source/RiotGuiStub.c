@@ -1,8 +1,8 @@
 /*
  * RiotGuiStub - what the GUI bridge is when the build has no Dear ImGui
  *
- * DRAFT. Lets the project build and link without Vendor/imgui, so the GUI is something one adds, not something the
- * ordinary build depends on. [Gui] Enable=1 then logs that this build has none and does nothing.
+ * Lets the project build and link without Vendor/imgui, so the GUI is something one adds, not something the
+ * ordinary build depends on. [Debug] iGuiWindow=1 then logs that this build has none and does nothing.
  *
  * Licence: MIT
  */
