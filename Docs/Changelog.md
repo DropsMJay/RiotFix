@@ -4,6 +4,129 @@ Everything RiotFix does in both games (The Suffering and Ties That Bind), by sub
 The technical detail (addresses, measurements, option names) lives in LEIAME, README and the rest of Docs/.
 No game file is changed: everything happens in memory while the game runs.
 
+## 0.6.68 - release (the accepted test build 0.6.68c, plus the test builds 0.6.68a and 0.6.68b)
+
+- Ties That Bind: the crash when an enemy is hit and blood spreads (`SufferingTTB.exe+0x284A0`, the same place in four logs) is stopped where it happens. The ray walks the nodes of an object's model and, for a node that holds triangles with bit 0 of its flag byte set, the game reads the triangles from `[model + 0xD8]` with no test; in the logs that field is 0 (a loaded model, with the node tree, whose file has no such block). RiotFix now answers -1 (this node was not hit, which the caller takes as such and goes on to the next node) for that node only, and logs it (`Node with no triangle data skipped`). The other rays are not touched.
+- 0.6.68b is withdrawn: it hooked the whole ray function, passed no ECX (the function reads it: it crashed at the start of the level, `+0x2B4D9`) and answered "no hit" to every ray against such a model, about one a frame in the first seconds of a level.
+- Measured in 0.6.67zb to 0.6.68a: the crash came back with `iAnisotropicFiltering=0`, and not in the one session with `iObjectsReceiveShadows=0`; why that switch makes the game reach such a node is not proven.
+- Not settled: with `iPerPixelLightning=1`, the graffiti decal (Ties That Bind, 4 vertices x 2 primitives, DXT5 512x256) looks grey inside, with only its fringe bright, when seen from the side up close in first person; bright with the switch off. The F9 dump (frame 724) shows the two graffiti are in the flashlight's depth map as cone-mask draws (`d`, alpha test reference 2). `[Debug] sShadowMapSkipShapes=4x2` leaves them out (the log counts 2 per frame) and the graffiti looked bright in a third-person shot, but the test at the same oblique angle, with the shape in and out, is not done: the cause (the decal shadowing itself in last frame's map) is a hypothesis. No code was changed for it.
+
+## 0.6.68b (test build, withdrawn: see 0.6.68c)
+
+- Hooked the ray function as a whole; crashed at the start of the level and skipped rays the game answers well.
+
+## 0.6.68a (test build)
+
+- Diagnosis only, no change of behaviour. Ties That Bind crashed again when an enemy was shot and blood spread (0.6.67zb, `SufferingTTB.exe+0x284A0`, a read at address 0): `FUN_0045B990` returned 0 and `FUN_004283c0` used it without a test. The crash log now also shows 0x100 bytes of the object at ESI, its model (the pointer at `+0x68`, 0x100 bytes: the state in the low 2 bits of the byte at `+0xE`, 3 = loaded, and `+0xBC`, `+0xD4`, `+0xD8`) and the function at `+100` of each class's vtable. It tells a model that was unloaded (state not 3) from a loaded model with no data at `+0xD8`.
+
+## 0.6.67 - release (the accepted test build 0.6.67zb plus the test builds 0.6.67a to 0.6.67za)
+- The Suffering, the flashlight's shadow no longer misses the ground, and what is not an occluder stays out of it: the terrain's base layer (a blended draw with depth write on and no alpha test) is in the depth map (0.6.67r, always on since 0.6.67u); additive blends (the campfire's flames, glows, sparks) never are (0.6.67w, the campfire cast striped shadows).
+- The depth map is made from the flashlight's own light only: a draw lit by a light aimed more than `[Debug] fShadowMapAimLimit` (15 degrees) off the view, or farther than `fShadowMapLightRange` (5 m) from the camera, is another light (a tower's searchlight, a lamp) and stays out (0.6.67o, 0.6.67p).
+- What hugs the flashlight casts no shadow: `[Debug] fShadowMapNear`, 1 metre by default, keeps the fence or the wall the character backs against out of the map (0.6.67s, 0.6.67t). 0 gives the old behaviour.
+- The window (Insert), in "Live settings", Flashlight: a "Shadow" tab next to "Settings" lists the draws of the flashlight's depth map by shape, with Solo, "Left out" ticks, the light table, the map size and the nearest-distance slider, and "Write this to the log" (0.6.67l to 0.6.67v). `sShadowMapSkipShapes` takes up to 64 shapes.
+- Debug: `[Debug] iLightWireframe=1` or the key `iLightWireKey` (F7) draws the flashlight over the frame, white line for its length, rings for its pool of light, and a circle for the area its shadow map covers (0.6.67f to 0.6.67k).
+- Volumetric fog defaults are now `fVolumetricVisibility=40`, `fVolumetricFalloff=0.05`, `fVolumetricBase=1.5`, in the code, in the window's "Default" buttons and in the three inis (0.6.67x).
+- The Suffering, the weapon selector keeps its cells whole: the fourth slot's icon is no longer drawn 240 pixels to the right of its frame (0.6.67e), and the fifth slot's right border and last digit are no longer drawn far to the right of the row (0.6.67zb).
+- Settings: some are joined and some renamed, and the old names are NOT read any more (a `.ini` made for 0.6.66 has to be changed by hand): `iFlashlightPerPixel` is gone (`iPerPixelLightning` is the one switch), `iFlashlightShadowSize` is gone (`iDynamicShadowsResolution` is the size), and `fFlashlightBrightness`, `fFlashlightReach`, `fReflectionReach`, `fReflectionRipple`, `fReflectionRippleSpeed`, `fVolumetricLightningGlow` became `fFlashlightRadius`, `fFlashlightLength`, `fReflectionLength`, `fReflectionDistortion`, `fReflectionDistortionSpeed`, `fVolumetricLightningEmissive` (0.6.67e).
+- Launcher: one style for the choice lists ("value - text", "Original Behavior", "Default", "(Recommended)"), the texts and names rewritten by hand, 22 settings show their own key (0.6.67d, 0.6.67e).
+- Debug: `[Debug] iLogHud=1` logs up to 1000 call chains of 2D quads (was 300) and 80 inventory cells (was 12); the measurement of the big draws on the F9 frame of the depth map (0.6.67q) stays; it changes nothing in the game.
+- Presets: `4K` and `FullHD` (The Suffering) take the new fog defaults (40 / 0.05 / 1.5; they had 8 / 0.2 and no base); the test preset `TTB Teste 5 Aniso sem mips` is gone.
+- Credits: Dear ImGui (Omar Cornut and contributors, MIT), which draws the window, is now named in the README's credits; its licence text is in the new `ThirdPartyLicences.txt`, which goes in every release next to the README.
+- Not settled: blood pools and other flat decals getting a pale mirror of the scene: the log of the F10 dump (frame 708) shows four flat blended draws of 113 vertices x 439 primitives, DXT5 128x128, 12288 to 14336 units on the short side, taken for water; `[Water] fReflectionMinSide=16384` kept them out in one test, not settled in more rooms and the default stays 8192; the cause of the blood pools with CPU mips; the pale translucent sheets on the Ties That Bind prison yard floor; `fBloomIntensity` has no effect in Ties That Bind's bloom mode 1; the combat music's category on the PS2 and Xbox; stairs showing thin bands per step under the flashlight's shadow.
+
+## 0.6.67zb - accepted as 0.6.67 (the weapon selector's fifth cell no longer splits)
+- The Suffering, with five weapons in the selector, the last cell's right border and its last digit were drawn far to the right of the cell (a lone "9" and a vertical line past the row). Measured with `[Debug] iLogHud=1` (0.6.67za): the fifth cell spans x 1087 to 1327 of 1920; its right border starts at 1310 and its last digit at 1284, both past two thirds of the screen (1280), where the row rule did not apply, so each took the anchor of its own left edge ("right" and "centre") and was placed at 1465 and 1203. A quad now belongs to the row also when it starts before the row's last cell ends. The sixth slot never existed: the "9" was the fifth cell's. Seen in the game: fixed.
+
+## 0.6.67za - test build (measurement: the weapon selector's sixth slot, third try)
+- (The `[hud row]` lines were taken out again in 0.6.67.) The `[hud row]` lines of 0.6.67z started at x 1000 and stopped at 60: they were used up by the digits of the fourth and fifth cells (each digit is drawn in several passes) and ended just before the sixth slot. They now start at x 1300 (the sixth cell begins at about 1340) and stop at 200. Nothing else changes.
+
+## 0.6.67z - test build (measurement: the weapon selector's sixth slot, second try)
+- `[Debug] iLogHud=1` also writes up to 60 `[hud row]` lines: every 2D quad of the selector's row (y 80 to 260) that starts at x 1000 or more, whatever its call chain. The log of 0.6.67y showed that only the five weapon cells and the grenade cell go through the inventory-cell anchoring; the sixth slot's frame and count draw through chains already listed for the other cells, so they were never printed. Nothing else changes.
+
+## 0.6.67y - test build (measurement: the weapon selector's sixth slot)
+- `[Debug] iLogHud=1` now logs up to 1000 call chains of 2D quads (was 300) and up to 80 inventory cells and icon cells (were 12 and 20), so the sixth slot of the weapon selector ("9" and the frame in the wrong place) is in the log. Nothing else changes.
+
+## 0.6.67x - test build (volumetric fog defaults)
+- The volumetric fog's defaults are now the values tuned in the window: falloff 0.05 (a thin layer on the floor) and base 1.5 under the eye; visibility stays 40. They are the code's defaults, the "Default" buttons of the window and the values of the three inis.
+
+## 0.6.67w - test build (flames no longer cast shadows)
+- A draw blended additively (flames, glows, sparks) is never an occluder of the flashlight's map: it adds light, it does not block it. The campfire's Fire model (28 vertices, 14 primitives) was let in by the alpha-test and the depth-write rules and cast striped shadows on the ground.
+
+## 0.6.67v - test build (the flashlight shadow page inside the Flashlight section)
+- The window's "Flashlight shadow" tab is gone: its page is now the "Shadow" tab inside the Flashlight section of "Live settings" (that section has two tabs: Settings, with its sliders, and Shadow). The section is there even when no flashlight slider is live.
+
+## 0.6.67u - test build (the ground's base layer is always in the map)
+- The blended draw with depth write on and no alpha test (the terrain's base layer) is always an occluder of the flashlight's map now: the key `iShadowMapOpaqueBlended` of 0.6.67r is gone, nothing to set. `fShadowMapNear` (default 1 m) stays in [Debug] and has its slider on the "Flashlight shadow" page.
+
+## 0.6.67t - test build (the two new keys on by default)
+- `[Debug] fShadowMapNear` now defaults to 1 metre: tested in the game on the fence and the wall the character backs against, 1.0 m was the value that kept the fence's shadows and the white wall out of the map. 0 gives the old behaviour.
+- `[Debug] iShadowMapOpaqueBlended` now defaults to 1: tested in the game, the ground's base layer is in the map. 0 gives the old behaviour.
+- Nothing to paste in the inis: the defaults are in the code. A line of these two keys in an ini still wins.
+
+## 0.6.67s - test build (what hugs the light casts no shadow)
+- Seen in the prints: backing the character against a fence, the map filled with the fence and the flashlight cast the fence's diamond shadows ahead of it; backing against a wall, the map filled with the wall and the flashlight lit nothing. The surface is at the light, not between the light and the scene the player sees.
+- New `[Debug] fShadowMapNear` (metres, default 0 = as before: the map's near plane is its range / 60), and a slider on the "Flashlight shadow" page: what is closer to the light than this is not in the map. The lookup uses the same plane, so what is cut is not shadowed either.
+
+## 0.6.67r - test build (the terrain's base layer into the flashlight's depth map)
+- From the 0.6.67q log and the engine's layer loop (FUN_004994f0, a base layer and distance-faded layers over it): the ground's base-layer draws (72 vertices x 144 primitives, texture 128x128 DXT1, blend on, depth write on, alpha test off) were all left out of the map as "blended", so the ground was missing from it.
+- New `[Debug] iShadowMapOpaqueBlended` (default 0 = as before): 1 lets a blended draw with depth write on and no alpha test into the map as an occluder. It shows as fate `a` in the shapes table.
+
+## 0.6.67q - test build (measurement: why the terrain is not in the flashlight's depth map)
+- Nothing changes in the game. On the F9 frame (`[Debug] iShadowMapDumpKey`), the log lists the big draws (100 primitives or more) in groups: the engine's call site (one of the 8 callers of the engine's indexed-draw wrapper, found on the stack; 0 when it does not come through it), the vertex layout, the kind of vertex shader, the blend state, and whether the map recorded them. Groups that are big and "NOT recorded" are the terrain's candidates.
+
+## 0.6.67p - test build (a light too far from the camera is not the flashlight)
+- With 0.6.67o the light table showed, at one spot and two frames apart (9178 and 9456), the map flip between two lights: a lamp 12.7 m to the camera's right, aimed 7.7 degrees off the view (so inside the 15 degrees of `fShadowMapAimLimit`), with 43 draws, and the flashlight, 2.2 m ahead and 0.0 degrees off, with 39. The reference follows the light with more draws, so a small move flipped the whole map (and with it the shadows) between the lamp's view and the flashlight's.
+- New `[Debug] fShadowMapLightRange` (default 5 metres, 0 = off): a light farther than this from the camera is another light, treated like one outside the aim limit (out of the map, not in the vote for the reference, its pixel shaders stay lit). Every flashlight light seen is within 2.2 m of the camera (1.1 m behind it in first person).
+- "Write this to the log" also gives the range.
+
+## 0.6.67o - test build (only the flashlight's own light makes the depth map)
+- Found with the light table of 0.6.67n: the draws of the "spot" kind are lit by several lights, and the map's reference was the screen place most draws agreed on, so a tower's searchlight (17 m ahead, 83 degrees off the view, 100 draws) won over the flashlight (2.2 m ahead, 0.0 degrees off the view, 68 draws): the map was made from the tower, the flashlight's draws all counted as another camera and read nothing right. With Solo on the flashlight's light the corner map became the flashlight's view of the stairs.
+- New `[Debug] fShadowMapAimLimit` (default 15, 0 = off): a draw whose light is aimed more than this many degrees off the camera's view is another light. It is left out of the depth map, takes no part in choosing the reference or the pose, and its pixel shaders read no shadow (they stay lit). The flashlight is aimed along the view in every frame seen (0.0 degrees).
+- The page's metres were wrong (they were not divided by 4096 until a mask draw had been seen); fixed.
+- "Write this to the log" also writes how many draws and lookups the aim limit left out.
+
+## 0.6.67n - test build (the page lists the lights behind the draws)
+- Debug: the "Flashlight shadow" page has a table of the lights of the last frame. Every "spot" draw carries the light the game lit that object with, and those are not all the flashlight (searchlights on the towers, lamps). A light is told by where it is in the camera's own axes (ahead, right, up, in game units and metres) and how far its aim is from the view; its draws and their fates (d, a, o, b, s) are counted. A Solo button draws only that light's draws into the map. The same table is written to the log by "Write this to the log".
+
+## 0.6.67m - test build (the window's "Flashlight shadow" page: light position, solo, map size, shadow alone, log)
+- Debug: the page shows where the flashlight's light is seen from the camera (units ahead, to the right and up, the distance in metres, how many degrees its aim is off the view, its depth w, and the apex the lookup uses after the learned back-off), for the spot draws and the mask draws.
+- Debug: a Solo button on each row draws only that shape into the depth map, so the corner map shows where it lands; "Solo off" undoes it.
+- Debug: the corner map's size is a slider (128 to 1000 pixels). The cone on the world can be shown normal, as the shadow alone or upside down while playing (`iFlashlightWorldShadow=1` needed).
+- Debug: "Write this to the log" writes the poses, the table of shapes, the solo and the skip line to RiotFix.log; every tick and every solo is logged as it happens.
+
+## 0.6.67l - test build (a window page to take shapes out of the flashlight's depth map while playing)
+- Debug: RiotFix's window (Insert) has a new page, "Flashlight shadow". It lists the draws the flashlight's depth map is given in the last frame, by shape (kind, vertices x primitives), with how many went into the map (d), were admitted with their alpha (a), came from another camera (o), were blended and left out (b) or were left out by a skip (s), and how near the nearest one is; the ones whose origin is behind the camera come first. A box on each row leaves that shape out of the map at once (no restart), a button leaves out everything behind the camera that is in the map, "Back to RiotFix.ini's list" restores the file's `sShadowMapSkipShapes`, and the line to keep the choice is shown with a Copy button. Nothing is counted while the page is shut. Needs `iFlashlightDynamicShadow=1`.
+- `sShadowMapSkipShapes` takes up to 64 shapes (was 16) and a line up to 640 characters.
+
+## 0.6.67k - test build (the wireframe takes the flashlight from the shadow map's pose)
+- Debug: counting draws (0.6.67j) still took the tower's searchlight for the flashlight in some frames (frame 845 of the FlashLightOff log: 102 draws against the flashlight's 75; the videos show the searchlight's long cone drawn). The wireframe now takes the group the shadow map's last spot pose belongs to (it matched in every frame logged with the map on), and, when the map has no pose (`iFlashlightDynamicShadow=0`), the group with the strongest light (the flashlight 0.05, the searchlight 0.01). The log line says which rule was used.
+
+## 0.6.67j - test build (the wireframe takes the light that lit the most draws)
+- Debug: the 0.6.67i log showed the flashlight's light behind the camera (depth about 4300 units) while a tower's searchlight was nearer in depth (2431), so the searchlight was drawn as the flashlight in that frame. The wireframe now takes the light that lit the most draws of the frame (the flashlight lights 25 to 40, the searchlight 3), the nearest in depth on a tie.
+
+## 0.6.67i - test build (the wireframe takes the nearest light for the flashlight)
+- Debug: 0.6.67h took the shadow map's last spot pose for the flashlight, but that pose is only the last spot draw on the flashlight's camera, and the tower's searchlight is one too: in some frames the searchlight was drawn as the flashlight. The wireframe now takes the light nearest to the camera (smallest depth) for it, as the player carries it; the log says which group the shadow map's pose is.
+
+## 0.6.67h - test build (the wireframe follows the flashlight)
+- Debug: the wireframe now draws only the player's flashlight, found as the light the shadow map takes for it (the weapon in first person has a camera of its own, and its draws made lights that were not the flashlight, drawn displaced and changing from frame to frame); `iLightWireOthers=1` draws the other spot lights too. The rings have 64 segments (they showed corners near the camera). `iLightWireDepth=1` hides the wireframe behind the scene when the game's depth buffer is still there at the end of the frame. The log (`[lightwire]`, up to 3 lines 120 frames apart) lists each light group with how many draws used it, its place in clip space and its reach, so the pose can be told from the weapon's.
+
+## 0.6.67g - test build (the wireframe in first person)
+- Debug: the flashlight wireframe of 0.6.67f showed nothing in first person, where the flashlight's light sits behind the camera and the first version dropped any light it could not put on the screen. The lines are now cut to what the camera sees (in clip space), so a light behind the camera still draws its axis and rings; the same light seen by many draws is told apart by its clip-space position, and up to 6 spot lights are drawn (the tower's searchlights are some).
+
+## 0.6.67f - test build (a wireframe of the flashlight)
+- Debug: `[Debug] iLightWireframe=1`, or the key `iLightWireKey` (118 = F7) while playing, draws the flashlight over the frame: a white line for its length, rings across it that follow the pool of light, and, when the flashlight's shadow map is on, a cyan circle and four lines for the area the map covers. The rings use the pixel shader's own formula, so `fFlashlightLength` and `fFlashlightRadius` (and their sliders) change them at once. Where a ring lies depends on `fLightWireThreshold`, a light level chosen by eye: the game has no edge to the pool. It needs `iPerPixelLightning=1` and changes nothing in the picture while it is off.
+- The shadow circle is the circle inside the depth map's square view, not the square itself.
+
+## 0.6.67e - test build (the launcher list, the launcher's own texts and the inventory icon)
+- Settings: some are joined and some renamed, and the old names are NOT read any more (a `.ini` made for 0.6.66 has to be changed by hand):
+  - `iFlashlightPerPixel` is gone: `iPerPixelLightning` is the one switch for the pixel path. 1 = the flashlight per pixel (and, in The Suffering, the other lights per pixel too); 0 = the game's own. The old middle state (flashlight per pixel without the other lights) no longer exists.
+  - `iFlashlightShadowSize` is gone: `iDynamicShadowsResolution` is the shadow texture size of the characters and the side of the flashlight's depth map (256 to 2048 for the map).
+  - Renamed: `fFlashlightBrightness` to `fFlashlightRadius`, `fFlashlightReach` to `fFlashlightLength`, `fReflectionReach` to `fReflectionLength`, `fReflectionRipple` to `fReflectionDistortion`, `fReflectionRippleSpeed` to `fReflectionDistortionSpeed`, `fVolumetricLightningGlow` to `fVolumetricLightningEmissive`. The window's sliders follow.
+- Launcher, one style for the choice lists (0.6.67d): a list of numbers is written "value - text" ("0 - Original Behavior"), an on/off list plainly ("Off", "On"); "Original Behavior" is what the game does and "Default" only the value RiotFix ships; "(Recommended)" everywhere; the field of view list says Third Person and First Person; the VSync and bloom lists say again what "On" and "Off" mean; the MSAA entry that follows the game's own option says it does nothing. "1.0 - On", "0 - On" and "2 - On" became "Original Behavior" or "Default" according to what the value is.
+- Launcher: the texts of the choice lists and the names were rewritten by hand ("Original Behavior", "Default", "Show RiotFix Version", the field of view and frame rate lists and so on); `LauncherOptions.c` is the file of that edit. The frame rate list had `90 (Breaks Logic)` and `120 (Breaks Logic)` as VALUES, which would have been written to the `.ini`; they are labels again, the values stay 90 and 120.
+- Launcher: 22 settings show their own key instead of a made-up name (the bloom, the ambient occlusion, the shadow thresholds, the reflection and the volumetric beam ones); `iObjectsReceiveShadows` is listed as "Shadows React to Environment"; "Flashlight Reach" and "Flashlight Brightness" became "Flashlight Length" and "Flashlight Radius".
+- The Suffering, with four or more weapons and items the inventory icon of the fourth slot was drawn 240 pixels to the right of its frame, over the wall. Measured with `[Debug] iLogHud=1` (0.6.67d): the cells of the row sit at x 71.0, 325.0, 578.9 and 832.8 of 1920; the fourth starts at 0.43 of the screen, so the left-edge rule gave it the "centre" anchor while the first three took "left"; the icon is drawn inside the cell's own draw call, with that anchor (`[icon cell] ... forced 2`), and moved by the widescreen box's `HudOffset` (240); the frame and the count, drawn by the row, stayed at the left. A cell now takes the anchor of its row when the row is already known and is farther left (the leftmost anchor of a row wins). Not yet seen in the game.
+
 ## 0.6.66 - release (the accepted test build 0.6.66o plus the test builds 0.6.66a to 0.6.66n)
 - Ties That Bind, the combat music of an enemy wave is heard from its start (it was silent until the event ended): while a sound is in its category RiotFix opens the category, and closes it again afterwards. Always on, no ini key (0.6.66n and 0.6.66o).
 - Ties That Bind, the effects run: the bloom, the depth fog, the ambient occlusion, the beam and the glow had no place to run and now have (0.6.66b); their lengths work in Ties That Bind's units (0.6.66c, 0.6.66f).

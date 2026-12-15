@@ -1,0 +1,385 @@
+﻿5_0003	Levels/1 PrisonDeathRow/1 PrisonDeathRow.lvl
+5_0004	New Game
+5_0005	Continue
+5_0006	Load Game
+5_0007	Options
+5_0008	Load Game
+5_0009	Save Game
+5_000a	Quit Game
+5_000c	Options
+5_000e	The Suffering Save Game
+5_000f	The Suffering Settings
+5_0010	Easy
+5_0011	Hard
+5_0012	Medium
+5_0013	Impossible
+5_0014	Things could be better, Lloyd. Things could be a whole lot better. 
+5_0015	Oh God mother, blood! Blood! 
+5_0016	You know, a situation like this has a high potentiality for the common motherfucker to bitch out. 
+5_0019	Cancel
+5_001a	Levels\\1 PrisonDeathRow\\1a PrisonDeathRow.lvl
+5_001b	Load Game
+5_001c	Save Game
+5_001d	Return - Load Selected Saved Game
+5_001e	Return - Save Your Progress
+5_001f	Yes
+5_0020	No
+5_0021	OK
+5_0023	Overwrite game data?  Previous information will be lost.
+5_0024	Save Failed
+5_0025	Load Failed
+5_0026	Loading Saved Game...
+5_0027	Saving...
+5_0028	Save Successful
+5_0029	New Save
+5_002a	Your PC Hard Drive doesn't have enough free space to save Suffering game data. At least %d KB is needed to save this game data.  You can delete existing save games to free more space.
+5_002b	No save game data found.
+5_002c	Load game data?  Current progress will be lost.
+5_002d	Delete Save?
+5_002e	The memory card (PS2) in %s is unformatted.  Do you want to format?
+5_002f	kb Free
+5_0030	Select MEMORY CARD slot:
+5_0031	No memory card (PS2) inserted.
+5_0032	Formatting the memory card (PS2) in %s. Do not remove memory card (PS2), controller, reset, or switch off console!
+5_0033	Format Successful
+5_0034	Format Failed
+5_0035	MEMORY CARD slot 1
+5_0036	MEMORY CARD slot 2
+5_0037	PC Hard Drive
+5_0038	Insufficient space on the memory card (PS2) in %s. At least %d KB is needed to save the game data.  You can insert a memory card (PS2) with at least %d KB of free space now or at any point in the game to save game data. Do you wish to start the game?
+5_0039	No memory card (PS2) found. This game requires a memory card (PS2) with at least %d KB of free space to save your progress. Please insert a memory card (PS2) with at least %d KB of free space or insert one at any point in the game to save game data.  Press <GUISelect> to continue.
+5_003a	This game requires a memory card (PS2) with at least %d kb free space to save your progress. Do you wish to start playing without selecting a memory card (PS2) to use? You will be prompted again to select one if you later try to save your game.
+5_003b	The Suffering - October 31st
+5_006b	Checkpoint...
+5_0087	Use W, A, S, D to move. Use the Mouse to look and turn.
+5_0088	Use <FirstPerson> again to leave first person mode.
+5_0089	Use <Attack> to attack with the current weapon.
+5_008a	Use <Map> to look at maps.
+5_008b	Use <Use> to open doors.
+5_008c	Use <Use> to activate switches.
+5_008d	Use <Flashlight> to turn your flashlight on and off.
+5_008e	With the Shiv equipped, use <Attack> to attack and smash through objects.
+5_008f	To push/pull objects, press and hold <Use>, then move them forward and backward with <LadderMove>.
+5_0090	Use <Inventory> to access your weapons inventory.  
+5_0091	When insanity meter is full (flashing), press <Insanity> to transform.
+5_0092	Use <Throw> to throw objects/explosives.
+5_0093	Use the <Jump> to clamber up to high ledges.
+5_0094	Use <Use> to mount a ladder.
+5_0095	Use <LadderMove> to move up/down a ladder. You will automatically dismount at the top or bottom. Press <Use> to slide down a ladder.
+5_0096	Memory Unit 3
+5_0097	Memory Unit 4
+5_0098	Memory Unit 5
+5_0099	Memory Unit 6
+5_009a	Memory Unit 7
+5_009b	Memory Unit 8
+5_009c	Xbox hard disk
+5_00a0	New Game
+5_00a1	Options
+5_00a2	Quit
+5_00a3	The controller in controller Port 1 has been removed. Reinsert the controller to continue the game.
+5_00a4	Memory Unit 1
+5_00a5	Memory Unit 2
+5_00a7	Use <Use> to look in security monitors.
+5_00a8	Use <Use> and hold to push/pull.  
+5_00a9	The controller in controller port %d has been removed. Reinsert the controller and press <GUISelect> to continue with the game.
+5_00aa	Quit game?  Unsaved progress will be lost.
+5_00b0	Archives
+5_00b1	Archives
+5_00b2	Clem's Notebook
+5_00b3	Page Locked
+5_00b4	Page Locked
+5_00b5	Consuela's Journal
+5_00b6	ESC - Cancel
+5_00b7	  
+5_00b8	Delete - Delete Selected Saved Game
+5_00bb	Revert To Last Checkpoint
+5_00bc	Revert to last checkpoint? Current progress will be lost.
+5_00bd	<GUISelect> Select      START button Resume
+5_00c1	Use <Use> to cycle through monitor views.  Press <Insanity> to exit.
+5_00c2	Use <UseHealth> to use acquired heatlh packs
+5_00c3	Use <Reload> to reload your current weapon
+5_00c4	There is no controller inserted in any controller port. Please insert a controller in any controller port to start.
+5_00c6	Use <Health> to use Xombium bottles and replenish your health.  
+5_00c7	Use <Reload> to reload your weapon when ammo is low.  
+5_00c8	Bonus Material
+5_00c9	ESC - Cancel
+5_00cc	There are no settings files present.
+5_00cd	The settings file cannot be loaded.
+5_00ce	Load Successful
+5_00cf	Save Successful
+5_00d0	Save Failed
+5_00d1	Go to the Xbox Dashboard?
+5_00d2	Resume
+5_00d3	No Map For This Area
+5_00d4	No Maps Available
+5_00d5	OK
+5_00d6	Memory card (PS2) is not inserted into MEMORY CARD slot 1 or MEMORY CARD slot 2.
+5_00d7	Insufficient space on %s. At least %d KB is needed to save this game data.
+5_00d8	ESC - Cancel
+5_00d9	Inside a Haunted Prison
+5_00dc	PsiOps Trailer
+5_00dd	No memory card (PS2) in %s.
+5_00de	Overwrite saved settings? Previous settings will be lost.
+5_00df	Credits
+5_00e0	Damaged Save
+5_00e1	There are corrupted saved games. Do you wish to delete them ?
+5_00e2	Saving...
+5_00e4	abcdefghijklmnopqrstuvwxyz \nABCDEFGHIJKLMNOPQRSTUVWXYZ&\n'çûéöóäò;í¡ñúéöü'èôÉÇâ¿áÈü Á\nùâàêìãëõúÀÉßÀ:œü´`’Ö\nÚÜÒÔÑÙÛÕÎ*°ÃÄÈÆÉÊËÌÍÏ\n\n
+5_00e5	The Suffering:                      Behind the Scenes
+5_00e7	1 - The Worst Place on Earth
+5_00e8	0 - Waiting to Die
+5_00e9	2 - Descending
+5_00ea	3 - Slumber of the Dead
+5_00eb	4 - Abbott Prison Blues
+5_00ec	5 - No More Prisons
+5_00ed	6 - I Can Sleep When I'm Dead
+5_00ee	8 - Darkest Night, Eternal Blight
+5_00ef	9 - Oblivion Regained
+5_00f0	10 - You've Mistaken Me For...
+5_00f1	11 - Hate the Sin, Not the Sinner
+5_00f2	12 - A Lonely Place to Die
+5_00f3	13 - Dancing at the Dawn...
+5_00f4	14 - Surfacing
+5_00f5	7 - Everything Beautiful is Gone
+5_00f6	15 - An Eye for an Eye Makes...
+5_00f7	16 - Who Wants to Deny Forever?
+5_00f8	17 - Death Be Not Proud
+5_00f9	18 - Single Bullet Theory
+5_00fa	19 - And a Child Shall Lead Them
+5_00fb	20 - Last Breath Before Dying
+5_00fc	/Common/System/System
+5_00fd	/Common/Resources/Resources
+5_00ff	<GUICancel> Exit
+5_0100	- Left Click on the map to center the map
+5_0102	- Left Click to select a map
+5_0103	- Use the Mouse Wheel to zoom.\n
+5_0107	Insufficient space on %s. At least %d KB is needed to save this game data.
+5_0108	Use F to turn flashlight on and off.
+5_0109	Use <Use> to pick up telephones.
+5_010a	Use <Use> to open lockers.
+5_010b	To turn crank handles, press and hold <Use>, then use <LadderMove> to rotate crank forward and backward.
+5_010c	Archive Page Unlocked:  \nAbbott State Penitentiary
+5_010d	Archive Page Unlocked:  \nThe Island
+5_010e	Archive Page Unlocked:  \nSlayer
+5_010f	Archive Page Unlocked:  \nMarksman
+5_0110	Archive Page Unlocked:  \nThe Death House
+5_0111	ESC - Return to Menu
+5_0112	Archive Page Unlocked:  \nNooseman
+5_0113	Archive Page Unlocked:  \nBurrower
+5_0114	Archive Page Unlocked:  \nFester
+5_0115	Archive Page Unlocked:  \nMainliner
+5_0116	Archive Page Unlocked:  \nThe Creature
+5_0117	Archive Page Unlocked:  \nTorque
+5_0118	Archive Page Unlocked:  \nTorque's Family
+5_0119	Archive Page Unlocked
+5_011a	Archive Page Unlocked:  \nInferna
+5_011b	Archive Page Unlocked:  \nDr. Killjoy
+5_011c	Archive Page Unlocked:  \nHorace
+5_011d	Archive Page Unlocked:  \nHermes
+5_011e	Archive Page Unlocked:  \nPrison Cemetery
+5_011f	Archive Page Unlocked:  \nThe Quarry
+5_0120	Archive Page Unlocked:  \nCave In
+5_0121	Archive Page Unlocked:  \nThe Asylum
+5_0122	Archive Page Unlocked:  \nBurned Down House
+5_0123	Archive Page Unlocked:  \nSlave Shipwreck
+5_0124	Archive Page Unlocked:  \nCrashed Plane
+5_0125	Archive Page Unlocked:  \nThe Bluff
+5_0126	Archive Page Unlocked:  \nWorld War II Fort
+5_0127	Archive Page Unlocked:  \nOld Cemetery
+5_0128	Archive Page Unlocked:  \nWitch Burning Site
+5_0129	Archive Page Unlocked:  \nThe Lighthouse
+5_012a	Archive Page Unlocked:  \nThe Docks
+5_012b	Archive Page Unlocked:  \nThe Town
+5_012f	 
+5_0130	Reading Save Game Directory from %s
+5_0131	Use <Inventory> to navigate inventory.  Use <Attack> to select an item.
+5_0132	Use <Insanity> to transform before insanity meter is empty.  Not transforming back in time can be deadly.
+5_0133	Use <FirstPerson> to go into first person mode.
+5_0134	Use <Attack> to attack.
+5_0135	Use <Throw> and <Jump> for alternate attacks.
+5_0136	Deleting Save Game.....
+5_0137	Delete Successful
+5_0138	Delete Failed
+5_0139	Load settings? Current settings will be lost.
+5_013a	Loading...
+5_013b	Loading...
+5_013c	Levels\\0 Prelude Docks\\0 Prelude Docks.lvl
+5_013d	Settings file is damaged. Do you wish to delete it?
+5_013e	Are you sure you wish to continue without saving?
+5_013f	Don't Save Settings
+5_0140	Save Settings
+5_0141	Do you wish to save your settings file? Doing so will keep a record that you have successfully completed the game, and will unlock some new content.
+5_0142	Use <Attack> to use rebirth power.
+5_0145	You have unlocked archive pages and a prelude level.  Save your settings file to preserve this content?  
+5_0146	Checkpoint reached.  Save your game?
+5_0147	Load Failed
+5_0148	The are no settings files currently present on %s.
+5_0149	Effects Volume
+5_014a	Dialog Volume
+5_014b	Music Volume
+5_014c	ESC - Cancel
+5_014d	Speaker Setup
+5_014e	Mono
+5_014f	Stereo
+5_0150	Surround
+5_0151	Subtitles
+5_0152	On
+5_0153	Off
+5_0154	Accept
+5_0155	Cancel
+5_0156	Back
+5_0157	Brightness
+5_0158	Load Settings
+5_0159	Audio
+5_015a	Gameplay
+5_015b	Keyboard
+5_015c	Save Settings
+5_015d	Graphics\n
+5_015e	Turn Sensitivity
+5_015f	In-Game Help Text
+5_0160	On
+5_0161	Off
+5_0162	On
+5_0163	Auto Targeting
+5_0164	Off
+5_0165	ESC - Cancel
+5_0166	Yes
+5_0167	Invert Pitch Axis
+5_0168	No
+5_0169	Off
+5_016a	Auto Pitch Correction
+5_016b	On
+5_016c	Pitch Sensitivity
+5_016d	Checkpoints
+5_016e	Off
+5_016f	Prompt
+5_0170	On
+5_0171	Off
+5_0172	Controller Vibration
+5_0173	On
+5_0174	ESC - Return to Main Menu
+5_0175	ESC - Cancel
+5_0176	Yes
+5_0177	Invert Pitch Axis
+5_0178	No
+5_0179	Pause
+5_017a	Map
+5_017b	Move Forward
+5_017c	Move Back
+5_017d	Turn Left
+5_017e	Turn Right
+5_017f	Strafe Left
+5_0180	Strafe Right
+5_0181	Pitch Up
+5_0182	Pitch Down
+5_0183	Attack
+5_0184	Throw
+5_0185	Jump
+5_0186	Use
+5_0187	First Person
+5_0188	Insanity Mode
+5_0189	Inventory
+5_018a	Flashlight
+5_018b	Move
+5_018c	Turn/Pitch
+5_018d	Reload
+5_018e	Use Health
+5_018f	Move/Turn
+5_0190	Double Stick (Default)
+5_0191	Throw/Jump Swap
+5_0192	Single Stick
+5_0193	Double Stick+Flashlight
+5_0194	Jump On Top
+5_0195	Controller Setting
+5_0196	Custom
+5_0197	Off
+5_0198	Bilinear
+5_0199	Changes close-up texture quality. Trilinear is the best quality.\n
+5_019a	Texture Filtering
+5_019b	Trilinear
+5_019c	No
+5_019d	Yes
+5_019e	This option allows you to delay the frame until the refresh of the monitor.  Prevents visual tearing.
+5_019f	Vertical Sync
+5_01a0	Off
+5_01a1	Shadows
+5_01a2	All Characters
+5_01a3	Player Only
+5_01a4	Turns shadows on and off for various items.  Turning off shadows completely can speed performance.
+5_01a5	Gamma Correction
+5_01a7	Screen Brightness.
+5_01a8	Motion blur, HDR lighting, multipass materials\n
+5_01a9	No
+5_01aa	Pixel Shaders
+5_01ab	Yes
+5_01ac	Use Defaults
+5_01ad	Use Defaults Help
+5_01ae	ESC - Cancel
+5_01af	Changes screen resolution. Smaller resolutions render faster.\n
+5_01b0	Resolution
+5_01b1	Yes
+5_01b2	For the best game experience, adjust your TV’s brightness so you can barely see the difference between the left and right halves of the box below.
+5_01b3	ESC - Cancel
+5_01b4	"There’s a difference between those that feel safest in the light, and those that feel safest in the dark.  Which are you?"
+5_01b5	    
+5_01b6	Inventory Up
+5_01b7	Look Down
+5_01b8	Dual Pistols
+5_01b9	Inventory Right
+5_01ba	Flare
+5_01bb	Flashlight
+5_01bc	Map
+5_01bd	Roll Left
+5_01be	Roll Right
+5_01bf	Reload
+5_01c0	Fire Axe
+5_01c1	Pistol
+5_01c2	Next Thrown
+5_01c3	Shotgun
+5_01c4	Tommy Gun
+5_01c5	Flamethrower
+5_01c6	Look Up
+5_01c7	Flash/Bang Grenade
+5_01c8	Auto Zoom In Map
+5_01c9	Shrapnel Grenade
+5_01ca	Inventory Down
+5_01cb	TNT
+5_01cc	Prev Weapon
+5_01cd	Next Weapon
+5_01ce	Prev Thrown
+5_01cf	Documents
+5_01d0	Health
+5_01d1	Insanity
+5_01d2	Fire
+5_01d3	Throw
+5_01d4	Jump
+5_01d5	Use
+5_01d6	First Person
+5_01d7	Run/Walk
+5_01d8	Zoom In Map
+5_01d9	Forward
+5_01da	Auto Zoom Out Map
+5_01db	Backward
+5_01dc	Turn Left
+5_01dd	Inventory Left
+5_01de	Turn Right
+5_01df	Left
+5_01e0	Right
+5_01e1	Archives
+5_01e2	Inventory
+5_01e3	Shiv
+5_01e4	Zoom Out Map
+5_01e5	Default
+5_01e6	KEYBOARD SETTINGS
+5_01e7	Accept
+5_01e8	Cancel
+5_01e9	Press the key you would wish to bind to this action.
+5_01ea	This key is reserved by the system.
+5_01eb	Environment FX
+5_01ed	On
+5_01ee	Off
+5_01ef	Do you wish to exit The Suffering?
+5_01f0	Credits
+5_01f1	Are you sure you wish to reset all Keyboard Settings to default values?
+5_01f2	Molotov Cocktail
+5_01f3	Inventory

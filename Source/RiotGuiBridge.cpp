@@ -25,6 +25,7 @@
 #include <string.h>
 #include "RiotGuiBridge.h"
 #include "RiotLive.h"
+#include "RiotFlashlightShadow.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam);
 
@@ -154,6 +155,7 @@ static void DrawLiveItem(int Index, const RiotLiveItem *Item) {
 
 /* The numbers the modules registered in RiotLive, one section for each group (ambient occlusion, flashlight, shadows...). What a slider changes is used by the very next frame;
  * the line under it is what to write in RiotFix.ini to keep the value. */
+static void DrawShadowPage(void);   /* 0.6.67v: shown inside the Flashlight section of the live page, as a tab of its own */
 static void DrawLivePage(const RiotGuiActions *Actions) {
     const int Count = RiotLiveCount();
     if (Count == 0) {
@@ -168,13 +170,27 @@ static void DrawLivePage(const RiotGuiActions *Actions) {
         for (int G = 0; G < GroupCount; G++) if (strcmp(Groups[G], Name) == 0) Known = true;
         if (!Known && GroupCount < 16) Groups[GroupCount++] = Name;
     }
+    {   /* 0.6.67v: the Flashlight section always exists, as the flashlight shadow page lives in it */
+        bool Known = false;
+        for (int G = 0; G < GroupCount; G++) if (strcmp(Groups[G], "Flashlight") == 0) Known = true;
+        if (!Known && GroupCount < 16) Groups[GroupCount++] = "Flashlight";
+    }
     /* 0.6.61q: one collapsing section for each group, in a scrolling area, instead of a tab for each; the two buttons under it stay in view. */
     if (GroupCount > 0 && ImGui::BeginChild("LiveGroups", ImVec2(0, -(ImGui::GetFrameHeightWithSpacing() * 2.0f + 10.0f)))) {
         for (int G = 0; G < GroupCount; G++) {
             if (!ImGui::CollapsingHeader(Groups[G], G == 0 ? ImGuiTreeNodeFlags_DefaultOpen : 0)) continue;
-            for (int Index = 0; Index < Count && Index < 32; Index++) {
-                const RiotLiveItem *Item = RiotLiveAt(Index);
-                if (strcmp(Item->Group, Groups[G]) == 0) DrawLiveItem(Index, Item);
+            const bool Flashlight = strcmp(Groups[G], "Flashlight") == 0;
+            if (Flashlight && !ImGui::BeginTabBar("FlashlightTabs")) continue;
+            if (!Flashlight || ImGui::BeginTabItem("Settings")) {   /* the Flashlight section has two tabs: its sliders, and the shadow page */
+                for (int Index = 0; Index < Count && Index < 32; Index++) {
+                    const RiotLiveItem *Item = RiotLiveAt(Index);
+                    if (strcmp(Item->Group, Groups[G]) == 0) DrawLiveItem(Index, Item);
+                }
+                if (Flashlight) ImGui::EndTabItem();
+            }
+            if (Flashlight) {
+                if (ImGui::BeginTabItem("Shadow")) { DrawShadowPage(); ImGui::EndTabItem(); }
+                ImGui::EndTabBar();
             }
         }
     }
@@ -216,6 +232,148 @@ static void DrawPresetsPage(const RiotGuiActions *Actions) {
         if (Note[0]) ImGui::TextDisabled("%s", Note);
         ImGui::PopID();
     }
+}
+
+/* 0.6.67l: what the flashlight's depth map is given, draw by draw, with a box to leave a shape out of the map at once. A shape is a kind (spot: a character or a prop lit by the flashlight; mask: the world),
+ * its vertex count and its primitive count; every draw with that shape goes together. Fates: d drawn into the map, a admitted with its alpha, o another camera, b blended and left out, s left out by a
+ * skip. Needs iFlashlightDynamicShadow=1 and the flashlight on. */
+static void DrawShadowPage(void) {
+    RiotFlashlightShadowShapesWatch();
+    static bool Freeze;
+    static float Near;
+    ImGui::TextWrapped("The draws the flashlight's depth map is given, by shape (kind, vertices x primitives). Tick Left out to take a shape out of the map now: the light changes in the next frame. "
+                       "Stand still with the flashlight on and the shadow wrong, tick the shapes that sit at the camera (those with their origin behind it come first), and see what the light does. "
+                       "Needs iFlashlightDynamicShadow=1.");
+    if (ImGui::Checkbox("Freeze the list", &Freeze)) RiotFlashlightShadowShapeFreeze(Freeze ? 1 : 0);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(220.0f);
+    ImGui::SliderFloat("Show only nearer than (units; 0 = all)", &Near, 0.0f, 60000.0f, "%.0f");
+    ImGui::Separator();
+    ImGui::TextUnformatted("Where the light is, seen from the camera (game units; 4096 to the metre in The Suffering)");
+    for (int Class = 0; Class < 2; Class++) {
+        RiotShadowPose Pose;
+        if (!RiotFlashlightShadowPoseInfo(Class, &Pose)) { ImGui::TextDisabled("%s light: no draw seen yet", Class ? "mask (the cone on the world)" : "spot (the flashlight on the objects)"); continue; }
+        ImGui::Text("%s light: %.0f ahead, %.0f to the right, %.0f up = %.2f m away; aimed %.1f degrees off the view; depth w %.0f%s",
+                    Class ? "mask" : "spot", Pose.Along, Pose.Side, Pose.Up, Pose.Distance / Pose.UnitsPerMetre, Pose.Angle, Pose.LightW, Pose.LightW < 0.0 ? " (BEHIND the camera)" : "");
+        if (Pose.ApexMoved) ImGui::TextDisabled("    the lookup uses the apex moved back: %.0f ahead, %.0f right, %.0f up (frame %u)", Pose.MovedAlong, Pose.MovedSide, Pose.MovedUp, Pose.Frame);
+    }
+    int SoloClass = 0; unsigned SoloV = 0, SoloP = 0;
+    const bool SoloOn = RiotFlashlightShadowSoloGet(&SoloClass, &SoloV, &SoloP) != 0;
+    if (SoloOn) {
+        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "SOLO: only %s %u x %u is drawn into the map", SoloClass ? "mask" : "spot", SoloV, SoloP);
+        ImGui::SameLine();
+        if (ImGui::Button("Solo off")) RiotFlashlightShadowSolo(0, 0, 0, 0);
+    }
+    int MapPixels = RiotFlashlightShadowViewSizeGet();
+    ImGui::SetNextItemWidth(220.0f);
+    if (ImGui::SliderInt("Map size in the corner (pixels)", &MapPixels, 128, 1000)) RiotFlashlightShadowViewSize(MapPixels);
+    float NearMetres = RiotFlashlightShadowNearGet();
+    ImGui::SetNextItemWidth(220.0f);
+    if (ImGui::SliderFloat("Nothing closer than this to the light casts a shadow (m)", &NearMetres, 0.0f, 2.0f, "%.2f")) RiotFlashlightShadowNear(NearMetres);
+    int Available = 0;
+    int View = RiotPixelLightMaskViewGet(&Available);
+    ImGui::TextUnformatted("Cone on the world:");
+    ImGui::SameLine(); if (ImGui::RadioButton("normal", View == 0)) RiotPixelLightMaskViewSet(0);
+    ImGui::SameLine(); if (ImGui::RadioButton("shadow alone", View == 1)) RiotPixelLightMaskViewSet(1);
+    ImGui::SameLine(); if (ImGui::RadioButton("shadow upside down", View == 2)) RiotPixelLightMaskViewSet(2);
+    if (!Available) { ImGui::SameLine(); ImGui::TextDisabled("(needs iFlashlightWorldShadow=1)"); }
+    if (ImGui::Button("Write this to the log")) RiotFlashlightShadowWriteLog("written by the button");
+    ImGui::SameLine();
+    ImGui::TextDisabled("the poses, the table, the solo and the skip line; every tick is logged too");
+    /* 0.6.67n: the lights behind the draws. The map is made from ONE light; the draws "spot" are lit by several (the flashlight, the towers' searchlights, lamps). */
+    if (ImGui::CollapsingHeader("Lights seen in the last frame (click Solo to draw only the draws of one light into the map)", ImGuiTreeNodeFlags_DefaultOpen)) {
+        RiotShadowLight Lamps[64];
+        const int Lamp = RiotFlashlightShadowLightList(Lamps, 64);
+        const double PerMetre = RiotFlashlightShadowUnitsPerMetre();
+        if (Lamp == 0) ImGui::TextDisabled("No draw yet.");
+        else if (ImGui::BeginTable("ShadowLights", 11, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0.0f, ImGui::GetTextLineHeightWithSpacing() * 6.5f))) {
+            ImGui::TableSetupScrollFreeze(0, 1);
+            const char *const Heads[11] = { "Solo", "Kind", "Ahead", "Right", "Up", "Metres", "Aim off view", "Draws", "d (in the map)", "a", "o  b  s" };
+            for (int Column = 0; Column < 11; Column++) ImGui::TableSetupColumn(Heads[Column]);
+            ImGui::TableHeadersRow();
+            for (int Index = 0; Index < Lamp; Index++) {
+                const RiotShadowLight &L = Lamps[Index];
+                ImGui::TableNextRow();
+                ImGui::PushID(1000 + Index);
+                ImGui::TableNextColumn();
+                const bool Alone = L.Solo != 0;
+                if (ImGui::RadioButton("##sololight", Alone)) RiotFlashlightShadowSoloLight(Alone ? 0 : 1, L.Class, L.Along, L.Side, L.Up);
+                ImGui::TableNextColumn(); ImGui::TextUnformatted(L.Class ? "mask" : "spot");
+                ImGui::TableNextColumn(); ImGui::Text("%.0f", L.Along);
+                ImGui::TableNextColumn(); ImGui::Text("%.0f", L.Side);
+                ImGui::TableNextColumn(); ImGui::Text("%.0f", L.Up);
+                ImGui::TableNextColumn(); ImGui::Text("%.2f", L.Distance / PerMetre);
+                ImGui::TableNextColumn(); ImGui::Text("%.1f", L.Angle);
+                ImGui::TableNextColumn(); ImGui::Text("%u", L.Draws);
+                ImGui::TableNextColumn(); ImGui::Text("%u", L.Fate[0]);
+                ImGui::TableNextColumn(); ImGui::Text("%u", L.Fate[1]);
+                ImGui::TableNextColumn(); ImGui::Text("%u  %u  %u", L.Fate[2], L.Fate[3], L.Fate[4]);
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        ImGui::TextDisabled("Ahead / right / up: where the light is, in the camera's own axes (game units). The flashlight is near the camera and aimed along the view; a light far away or aimed elsewhere is another lamp.");
+    }
+    RiotShadowShape Rows[192];
+    unsigned Frame = 0;
+    const int Count = RiotFlashlightShadowShapeList(Rows, 192, &Frame);
+    if (Count == 0) {
+        ImGui::TextDisabled("No draw yet: switch the flashlight on (and check iFlashlightDynamicShadow=1 in RiotFix.ini).");
+    } else {
+        ImGui::TextDisabled("frame %u: %d shapes. Distances are along the camera's view, in game units (4096 to the metre).", Frame, Count);
+    }
+    const float Room = ImGui::GetFrameHeightWithSpacing() * 5.0f + 12.0f;
+    if (ImGui::BeginTable("ShadowShapes", 11, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit, ImVec2(0.0f, -Room))) {
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("Left out");
+        ImGui::TableSetupColumn("Solo");
+        ImGui::TableSetupColumn("Kind");
+        ImGui::TableSetupColumn("Vertices x primitives");
+        ImGui::TableSetupColumn("Draws");
+        ImGui::TableSetupColumn("d");
+        ImGui::TableSetupColumn("a");
+        ImGui::TableSetupColumn("o");
+        ImGui::TableSetupColumn("b");
+        ImGui::TableSetupColumn("s");
+        ImGui::TableSetupColumn("Nearest origin");
+        ImGui::TableHeadersRow();
+        for (int Index = 0; Index < Count; Index++) {
+            const RiotShadowShape &Shape = Rows[Index];
+            if (Near > 0.0f && Shape.Behind == 0 && !(Shape.Nearest > 0.0 && Shape.Nearest <= (double)Near)) continue;
+            ImGui::TableNextRow();
+            ImGui::PushID(Index);
+            ImGui::TableNextColumn();
+            bool Out = Shape.LeftOut != 0;
+            if (ImGui::Checkbox("##out", &Out)) RiotFlashlightShadowShapeLeaveOut(Shape.Vertices, Shape.Primitives, Out ? 1 : 0);
+            ImGui::TableNextColumn();
+            const bool Alone = SoloOn && SoloClass == Shape.Class && SoloV == Shape.Vertices && SoloP == Shape.Primitives;
+            if (ImGui::RadioButton("##solo", Alone)) RiotFlashlightShadowSolo(Alone ? 0 : 1, Shape.Class, Shape.Vertices, Shape.Primitives);
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(Shape.Class ? "mask" : "spot");
+            ImGui::TableNextColumn(); ImGui::Text("%u x %u", Shape.Vertices, Shape.Primitives);
+            ImGui::TableNextColumn(); ImGui::Text("%u", Shape.Draws);
+            for (int Fate = 0; Fate < 5; Fate++) { ImGui::TableNextColumn(); ImGui::Text("%u", Shape.Fate[Fate]); }
+            ImGui::TableNextColumn();
+            if (Shape.Behind > 0 && Shape.Nearest <= 0.0) ImGui::Text("behind the camera (%u)", Shape.Behind);
+            else if (Shape.Behind > 0) ImGui::Text("%.0f (%.1f m), %u behind the camera", Shape.Nearest, Shape.Nearest / 4096.0, Shape.Behind);
+            else ImGui::Text("%.0f (%.1f m)", Shape.Nearest, Shape.Nearest / 4096.0);
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::Separator();
+    if (ImGui::Button("Leave out what is behind the camera and in the map")) {
+        for (int Index = 0; Index < Count; Index++)
+            if (Rows[Index].Behind > 0 && Rows[Index].Fate[0] + Rows[Index].Fate[1] > 0) RiotFlashlightShadowShapeLeaveOut(Rows[Index].Vertices, Rows[Index].Primitives, 1);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Back to RiotFix.ini's list")) RiotFlashlightShadowShapesFromIni();
+    char Line[1024];
+    RiotFlashlightShadowShapeLine(Line, sizeof Line);
+    ImGui::SetNextItemWidth(-90.0f);
+    ImGui::InputText("##shadowline", Line, sizeof Line, ImGuiInputTextFlags_ReadOnly);
+    ImGui::SameLine();
+    if (ImGui::Button("Copy")) ImGui::SetClipboardText(Line);
+    ImGui::TextDisabled("The line above is what to write in [Debug] of RiotFix.ini to keep the choice for the next run.");
 }
 
 static void DrawWindow(const RiotGuiStatus *Status, const RiotGuiActions *Actions) {

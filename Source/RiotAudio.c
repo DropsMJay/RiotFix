@@ -1596,7 +1596,7 @@ static void ReportCategories(const BYTE *Sys) {
         Log("[watch] all sounds: attenuation %.4f -> %.4f at %.4f/s, paused %lu%s", (double)Attenuation, (double)Target, (double)Rate, (unsigned long)Paused, GlobalSeen.Seen ? "" : " (first seen)");
     GlobalSeen = (__typeof__(GlobalSeen)){ 1, Paused, Attenuation, Target, Rate };
 }
-/* ================================================================ [Audio] FixCombatMusic (Ties That Bind, 0.6.66n)
+/* ================================================================ Combat music fix (Ties That Bind, always on, 0.6.66n)
  *
  * The combat music of an enemy wave ("Combat Music", sound category 2, priority 5) is silent until the event ends. The log of two runs says why: the
  * category's attenuation stands at 1.0 (silence) from the moment the level music of category 1 has faded out, and the music comes in with its volume
@@ -1605,15 +1605,16 @@ static void ReportCategories(const BYTE *Sys) {
  * end of the sequence, FUN_00455350, which gives it back its 1.0 over the same half second: so the combat music is heard for as long as a sequence
  * runs, and the wave music's own request (flags 1, no fade) never raises it. On the PS2 and the Xbox the music of the wave is heard from its start.
  *
- * The fix does what the game itself does for the category: when a sound is in category 2's list and the category is at 1.0, it gives the category 0.5 over
+ * The fix does what the game itself does for the category: when a sound is in category 2's list and the category is at 1.0, it gives the category no attenuation over
  * half a second (the values of the sequence's own call), and when the list is empty again it gives the category its 1.0 back the same way, so a
  * sequence that comes later finds it where it always found it. */
-static int FixCombatMusic = 1;
 static int CombatMusicRaised;
 typedef void (ThisCall *CategoryAttenuationFunctionType)(void *System, int Category, float Target, float Seconds);
 #define CombatMusicCategory 2
+/* 0.6.66o: 0.5 (what a sequence gives) was heard too quiet, so the category is given no attenuation at all: the music plays at its own volume. */
+static const float CombatMusicAttenuation = 0.0f;
 static void FixCombatMusicNow(void *System) {
-    if (!FixCombatMusic || !A->CategoryAttenuation || !System) return;
+    if (!A->CategoryAttenuation || !System) return;
     const BYTE *const Sys = System;
     const BYTE *const Block = Sys + 0x6BA + CombatMusicCategory * 0x34;
     if (!ReadableMemory(Block, 0x34)) return;
@@ -1621,10 +1622,10 @@ static void FixCombatMusicNow(void *System) {
     const float Target = FloatAt(Block + 0x10);
     const CategoryAttenuationFunctionType Set = (CategoryAttenuationFunctionType)(size_t)A->CategoryAttenuation;
     if (Count > 0 && Count < 64 && Target >= 0.999f) {
-        Set(System, CombatMusicCategory, 0.5f, 0.5f);
+        Set(System, CombatMusicCategory, CombatMusicAttenuation, 0.5f);
         CombatMusicRaised = 1;
-        Log("[audio] FixCombatMusic: a sound is in category %d and the category is silent (attenuation %.4f -> %.4f): given 0.5 over 0.5 s, as a scripted sequence gives it",
-            CombatMusicCategory, (double)FloatAt(Block + 0xC), (double)Target);
+        Log("[audio] FixCombatMusic: a sound is in category %d and the category is silent (attenuation %.4f -> %.4f): given %.1f over 0.5 s",
+            CombatMusicCategory, (double)FloatAt(Block + 0xC), (double)Target, (double)CombatMusicAttenuation);
     } else if (CombatMusicRaised && Count == 0) {
         CombatMusicRaised = 0;
         if (Target < 0.999f) {
@@ -1641,7 +1642,7 @@ static void ThisCall SoundStep(void *System, void *Sound) {
     ReportMusicState(System, Sound);
 }
 static void WatchSoundSteps(void) {
-    if ((!WatchSoundCount && !FixCombatMusic) || !A->StepCall) return;
+    if ((!WatchSoundCount && !A->CategoryAttenuation) || !A->StepCall) return;
     const DWORD Relative = A->StepFunction - (A->StepCall + 5);
     const BYTE Expected[5] = { 0xE8, (BYTE)Relative, (BYTE)(Relative >> 8), (BYTE)(Relative >> 16), (BYTE)(Relative >> 24) };
     if (!BytesAre(A->StepCall, Expected, sizeof Expected)) { Log("Audio: the per-frame call at 0x%lX is not the one expected: the music's list is not watched", (unsigned long)A->StepCall); return; }
@@ -2128,7 +2129,6 @@ void RiotAudioApply(void) {
         Log("Audio.AudibleDistance: not available in this game yet (its limit has not been found)");
     FixUnplacedSounds = IniInt("Audio", "FixUnplacedSounds", 1);
     FixVoiceEndDelay = IniInt("Audio", "FixVoiceEndDelay", 1);
-    FixCombatMusic = IniInt("Audio", "FixCombatMusic", 1);
     FixVoiceEndDelayNow();
     FixSoundTailHold = IniInt("Audio", "FixSoundTailHold", 1);
     FixSoundTailHoldNow();

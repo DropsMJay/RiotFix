@@ -76,6 +76,7 @@
 #include "RiotSdl.h"
 #include "RiotGui.h"
 #include "RiotHitch.h"
+#include "RiotLightWire.h"
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
@@ -174,6 +175,7 @@ static void Start(HINSTANCE Instance) {
         RiotShadowSoftApply();     /* soft shadows: only asks RiotDevice to tell it about a Reset */
         RiotShadowTraceApply();    /* a measurement only: the shadow textures and the receivers' draw states */
         RiotPixelLightApply();     /* the test of a pixel shader of ours; a measurement only */
+        RiotLightWireApply();      /* 0.6.67f: [Debug] iLightWireframe, the flashlight's length and pool drawn over the frame */
         RiotLightTraceApply();     /* a measurement only: the lights' vertex shader constants; after the fog, whose hook it chains to */
         RiotTimingApply();
         RiotTextureApply();

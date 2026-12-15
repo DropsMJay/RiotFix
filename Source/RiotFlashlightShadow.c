@@ -1,4 +1,4 @@
-/* The flashlight's depth map (The Suffering), step 1 of its shadows ([Debug] ShadowMap = 1, needs FlashlightPerPixel = 1; 2 = the same draws as the camera sees them, to check the recording alone; 3 and 4 = like 1 and 2 but each draw goes into the map at once instead of at the end of the frame).
+/* The flashlight's depth map (The Suffering), step 1 of its shadows ([Debug] ShadowMap = 1, needs PerPixelLightning = 1; 2 = the same draws as the camera sees them, to check the recording alone; 3 and 4 = like 1 and 2 but each draw goes into the map at once instead of at the end of the frame).
  *
  * What it rests on (measured with [Debug] ShadowProbe, 0.6.43a to 0.6.43c): in a frame, every draw lit by the flashlight puts the light at the same
  * place on the screen, whatever its own object space. So for one reference draw R, whose matrix C_R (c0 to c3: clip = C_R * (position, 1)) is known, the
@@ -22,8 +22,10 @@
 #include <d3d9.h>
 
 #define LookupSampler 15
-enum { MostDraws = 400, ViewSize = 320, MostLogLines = 40 };
-static int MapSize = 1024;                /* 0.6.61r: [AdvancedVideo] iFlashlightShadowSize, the side of the flashlight's depth map in texels; read once at start-up (was fixed at 1024) */
+enum { MostDraws = 400, MostLogLines = 40 };
+static float NearCut = 1.0f;   /* 0.6.67s: [Debug] fShadowMapNear, metres: what is closer to the light than this is not in the map (0 = the plane's own Far / 60; 0.6.67t: default 1) */
+static int ViewSize = 320;   /* 0.6.67m: the side in pixels of the map shown in the corner (the window's page changes it) */
+static int MapSize = 1024;                /* 0.6.61r: [AdvancedVideo] iDynamicShadowsResolution (0.6.67b, was iFlashlightShadowSize), the side of the flashlight's depth map in texels, 256 to 2048; read once at start-up (was fixed at 1024) */
 static float HalfAngle = 40.0f;           /* 0.6.61r: [AdvancedVideo] fFlashlightShadowAngle, the half angle in degrees the map covers (live; was fixed at 40) */
 
 typedef struct RecordedTag {
@@ -58,6 +60,8 @@ static void ReadSkipDraws(void);
 static void ReadSkipShapes(void);
 static int AlphaCut = 1;   /* [Debug] ShadowMapAlphaCut (0.6.51p) */
 static int BlendedRef = 0, BlendedLetIn;   /* [AdvancedVideo] FlashlightShadowBlendedRef (0.6.56v as [Debug] ShadowMapBlendedRef; 0.6.56y: moved, default 2): 0 = a blended draw is never an occluder; N = one whose alpha test is "greater" with a reference of N or more, and whose texture is held, is drawn with its alpha */
+static float AimLimit = 15.0f, LightRange = 5.0f;   /* 0.6.67p: [Debug] fShadowMapLightRange, metres */   /* 0.6.67o: [Debug] fShadowMapAimLimit, see ReplayInlineWork */
+static unsigned AimRejected[2], AimRejectedLookups;
 static float SpotPose[6][4];   /* 0.6.56r: the last spot draw seen for the flashlight's own camera: matrix (0 to 3), apex (4), direction with the fall-off in w (5), in that draw's object space */
 static unsigned SpotPoseFrame;
 static int SpotPoseHave;
@@ -85,6 +89,7 @@ static IDirect3DPixelShader9 *DepthPixel, *ViewPixel, *DepthPixelCut;   /* the C
 static IDirect3DStateBlock9 *Block;
 
 int RiotFlashlightShadowWanted(void) { return Wanted; }
+float RiotFlashlightShadowHalfAngle(void) { return HalfAngle; }   /* 0.6.67f: the half angle in degrees the depth map covers, for the light wireframe */
 int RiotFlashlightShadowFilterWanted(void) {
     const int Filter = IniInt("AdvancedVideo", "FlashlightShadowFilter", 1);   /* 0.6.56y: 1 (2 x 2 texels weighted) by default, was 2 (4 x 4) */
     return Filter < 0 ? 0 : Filter > 2 ? 2 : Filter;
@@ -101,13 +106,22 @@ void RiotFlashlightShadowStart(void *D3D) {
     LookupBias = (float)IniInt("AdvancedVideo", "ShadowBias", 100);
     SlopePercent = (float)IniInt("AdvancedVideo", "ShadowSlope", 100);
     GrazingCosine = IniFloat("AdvancedVideo", "ShadowGrazing", 0.2f);
-    MapSize = IniInt("AdvancedVideo", "FlashlightShadowSize", 1024);
+    MapSize = IniInt("AdvancedVideo", "DynamicShadowsResolution", 1024);   /* 0.6.67b: one key for the characters' shadow textures and this map (was FlashlightShadowSize) */
     if (MapSize < 256) MapSize = 256;
-    if (MapSize > 4096) MapSize = 4096;
+    if (MapSize > 2048) MapSize = 2048;
+    NearCut = IniFloat("Debug", "ShadowMapNear", 1.0f);
+    if (!(NearCut >= 0.0f)) NearCut = 0.0f;
+    if (NearCut > 0.0f) Log("[shadowmap] [Debug] ShadowMapNear=%.2f: what is closer than this many metres to the light is not in the depth map (a fence or a wall the character backs against)", (double)NearCut);
+    AimLimit = IniFloat("Debug", "ShadowMapAimLimit", 15.0f);
+    if (!(AimLimit >= 0.0f)) AimLimit = 0.0f;
+    if (AimLimit > 0.0f) Log("[shadowmap] [Debug] ShadowMapAimLimit=%.1f: a draw whose light is aimed more than this many degrees off the camera's view is another light (a lamp or a searchlight), not the flashlight: it stays out of the map and reads no shadow from it (0 = every light counts)", (double)AimLimit);
+    LightRange = IniFloat("Debug", "ShadowMapLightRange", 5.0f);
+    if (!(LightRange >= 0.0f)) LightRange = 0.0f;
+    if (LightRange > 0.0f) Log("[shadowmap] [Debug] ShadowMapLightRange=%.1f: a draw whose light is farther than this many metres from the camera is another light (a lamp, a searchlight), not the flashlight: left out of the map like ShadowMapAimLimit does (0 = any distance)", (double)LightRange);
     HalfAngle = IniFloat("AdvancedVideo", "FlashlightShadowAngle", 40.0f);
     if (!(HalfAngle >= 15.0f)) HalfAngle = 15.0f;
     if (HalfAngle > 80.0f) HalfAngle = 80.0f;
-    Log("[shadowmap] flashlight depth map %dx%d, half angle %.1f degrees (iFlashlightShadowSize, fFlashlightShadowAngle)", MapSize, MapSize, (double)HalfAngle);
+    Log("[shadowmap] flashlight depth map %dx%d, half angle %.1f degrees (iDynamicShadowsResolution, fFlashlightShadowAngle)", MapSize, MapSize, (double)HalfAngle);
     if (!(GrazingCosine >= 0.01f)) GrazingCosine = 0.01f;
     if (GrazingCosine > 0.5f) GrazingCosine = 0.5f;
     LookupSlope = SlopePercent / 100.0f;
@@ -373,6 +387,8 @@ static Matrix CamInverse;
 /* 0.6.51k: only a draw of the same kind as the world's pose and, in Ties That Bind (the unit is a metre there, 4096 to the metre in The Suffering), within a unit of it: another piece of the
  * world is in another object space (translated), and the camera taken from it would not belong to the pose. */
 static int ApexLearned;   /* defined with the apex helpers below */
+static int OtherLight(const double M[4][4], const double Light[3], const double Direction[3]);
+static double UnitsMetre(void) { return CurrentGame == GameTTB ? 1.0 : 4096.0; }   /* 0.6.67n: for the page's metres; The Suffering's world is 4096 units to the metre, Ties That Bind's is a metre */
 static double PoseTolerance(void) { return ApexLearned ? 1.0 : 2.0 * 4096.0; }
 
 static void NoteCamera(int Class, const double M[4][4], const double Light[3], const double Direction[3]) {
@@ -586,7 +602,7 @@ static unsigned DumpsDone;
 static struct { unsigned Index, Vertices, Primitives; int Class; char Fate; double X, Y, W; int HaveConsumer, Cut; Consumer Seen; char Live[160]; } DumpList[MostDump];
 static char LiveState[160];   /* 0.6.56w: the game's own blend, depth write and alpha test and the texture in its stage 0 at the moment of a draw, for the F9 dump */
 /* [Debug] ShadowMapSkipShapes=1971x2,256x473: draws with that vertex count and that primitive count (what the 'what the map was given' line shows as 1971 ... (2p)), which does not move with the view like an index does. */
-enum { MostSkipShapes = 16 };
+enum { MostSkipShapes = 64 };
 static unsigned SkipShapeVertices[MostSkipShapes], SkipShapePrimitives[MostSkipShapes];
 static int SkipShapeCount;
 static int SkipByShape(unsigned Vertices, unsigned Primitives) {
@@ -594,7 +610,7 @@ static int SkipByShape(unsigned Vertices, unsigned Primitives) {
     return 0;
 }
 static void ReadSkipShapes(void) {
-    char Text[128];
+    char Text[640];
     IniText("Debug", "ShadowMapSkipShapes", "", Text, sizeof Text);
     SkipShapeCount = 0;
     for (const char *At = Text; *At && SkipShapeCount < MostSkipShapes;) {
@@ -608,6 +624,257 @@ static void ReadSkipShapes(void) {
         SkipShapeVertices[SkipShapeCount] = V; SkipShapePrimitives[SkipShapeCount] = P; SkipShapeCount++;
     }
     if (SkipShapeCount) Log("[shadowmap] [Debug] ShadowMapSkipShapes=%s: draws with these vertex and primitive counts are left out of the depth map", Text);
+}
+
+/* 0.6.67m: solo (only one shape is drawn into the map, to see where it lands), the pose of the light seen from the camera, and the log of what the page shows. */
+static int SoloOn, SoloClass;
+static unsigned SoloVertices, SoloPrimitives;
+typedef struct { int Have; unsigned Frame; double Matrix[4][4], Light[3], Direction[3], Falloff; } PoseNote;
+static PoseNote PoseSeen[2];
+static void NotePose(int Class, const Recorded *R) {
+    PoseNote *const P = &PoseSeen[Class];
+    for (int Row = 0; Row < 4; Row++) for (int Column = 0; Column < 4; Column++) P->Matrix[Row][Column] = R->Matrix[Row][Column];
+    for (int I = 0; I < 3; I++) { P->Light[I] = R->Light[I]; P->Direction[I] = R->Direction[I]; }
+    P->Falloff = R->Falloff; P->Frame = FrameCount; P->Have = 1;
+}
+
+/* 0.6.67n: the lights behind the draws. Every "spot" draw carries the light the game lit that object with; those are not all the flashlight (the searchlights on the towers, lamps). A light is told by where it
+ * is in the camera's own axes (the same for every draw of a frame): draws whose light is within LightSame units of each other and of the same kind are one light. Each light has its fates counted. */
+static int LightInCamera(const double M[4][4], const double Light[3], const double Direction[3], double Out[3], double *Angle);
+enum { MostLights = 64 };
+#define LightSame 700.0
+typedef struct { int Class; double Place[3], Angle; unsigned Draws, Fate[5]; } LightRow;
+static LightRow LightBuild[MostLights], LightShown[MostLights];
+static int LightBuildCount, LightShownCount;
+static int SoloLightOn, SoloLightClass;
+static double SoloLightPlace[3];
+static int SameLight(int ClassA, const double A[3], int ClassB, const double B[3]) {
+    return ClassA == ClassB && fabs(A[0] - B[0]) < LightSame && fabs(A[1] - B[1]) < LightSame && fabs(A[2] - B[2]) < LightSame;
+}
+static void NoteLight(const Recorded *R, int Slot) {
+    double Place[3], Angle;
+    if (!LightInCamera(R->Matrix, R->Light, R->Direction, Place, &Angle)) return;
+    const int Class = R->Forced ? 1 : 0;
+    LightRow *Row = NULL;
+    for (int I = 0; I < LightBuildCount; I++) if (SameLight(LightBuild[I].Class, LightBuild[I].Place, Class, Place)) { Row = &LightBuild[I]; break; }
+    if (!Row) {
+        if (LightBuildCount >= MostLights) return;
+        Row = &LightBuild[LightBuildCount++];
+        memset(Row, 0, sizeof *Row);
+        Row->Class = Class; Row->Angle = Angle;
+        for (int I = 0; I < 3; I++) Row->Place[I] = Place[I];
+    }
+    Row->Draws++; Row->Fate[Slot]++;
+}
+static int SoloLightLeaves(const Recorded *R) {   /* 1 when solo light is on and this draw's light is another */
+    if (!SoloLightOn) return 0;
+    double Place[3];
+    if (!LightInCamera(R->Matrix, R->Light, R->Direction, Place, NULL)) return 1;
+    return !SameLight(R->Forced ? 1 : 0, Place, SoloLightClass, SoloLightPlace);
+}
+static int LightOrder(const void *A, const void *B) {
+    const LightRow *const X = (const LightRow *)A, *const Y = (const LightRow *)B;
+    const unsigned InX = X->Fate[0] + X->Fate[1], InY = Y->Fate[0] + Y->Fate[1];
+    if (InX != InY) return InX > InY ? -1 : 1;
+    return X->Draws != Y->Draws ? (X->Draws > Y->Draws ? -1 : 1) : 0;
+}
+
+/* 0.6.67l: the window's page "Flashlight shadow". While the page is open (RiotFlashlightShadowShapesWatch is called by it every frame) each draw the map is given is counted by its shape
+ * (kind, vertices, primitives) with what became of it (d drawn, a admitted with its alpha, o another camera, b blended and left out, s left out by a skip), how near the nearest one is and
+ * how many have their origin behind the camera. The last frame that had any is kept for the page, which can leave a shape out of the map at once (the same table ShadowMapSkipShapes fills)
+ * and writes the line to keep it in RiotFix.ini. Nothing is counted while the page is shut. */
+enum { MostShapes = 192 };
+typedef struct { int Class; unsigned Vertices, Primitives, Draws, Fate[5]; double Nearest; unsigned Behind; } ShapeRow;
+static ShapeRow ShapeBuild[MostShapes], ShapeShown[MostShapes];
+static int ShapeBuildCount, ShapeShownCount, ShapeWatch, ShapeFreeze;
+static unsigned ShapeShownFrame;
+static void NoteShape(const Recorded *R, char Fate) {
+    if (ShapeWatch <= 0) return;
+    const int Class = R->Forced ? 1 : 0;
+    ShapeRow *Row = NULL;
+    for (int I = 0; I < ShapeBuildCount; I++) if (ShapeBuild[I].Class == Class && ShapeBuild[I].Vertices == R->NumVertices && ShapeBuild[I].Primitives == R->Count) { Row = &ShapeBuild[I]; break; }
+    if (!Row) {
+        if (ShapeBuildCount >= MostShapes) return;
+        Row = &ShapeBuild[ShapeBuildCount++];
+        memset(Row, 0, sizeof *Row);
+        Row->Class = Class; Row->Vertices = R->NumVertices; Row->Primitives = R->Count;
+    }
+    Row->Draws++;
+    const int Slot = Fate == 'd' ? 0 : Fate == 'a' ? 1 : Fate == 'o' ? 2 : Fate == 'b' ? 3 : 4;
+    Row->Fate[Slot]++;
+    NoteLight(R, Slot);
+    const double W = R->Matrix[3][3];
+    if (W > 0.0001) { if (Row->Nearest <= 0.0 || W < Row->Nearest) Row->Nearest = W; }
+    else Row->Behind++;
+}
+static int ShapeOrder(const void *A, const void *B) {
+    const ShapeRow *const X = (const ShapeRow *)A, *const Y = (const ShapeRow *)B;
+    if ((X->Behind > 0) != (Y->Behind > 0)) return X->Behind > 0 ? -1 : 1;
+    if (X->Nearest != Y->Nearest) return X->Nearest < Y->Nearest ? -1 : 1;
+    return X->Vertices != Y->Vertices ? (X->Vertices < Y->Vertices ? -1 : 1) : (X->Primitives < Y->Primitives ? -1 : X->Primitives > Y->Primitives);
+}
+static void ShapeEndFrame(unsigned Frame) {
+    if (ShapeWatch > 0) {
+        if (!ShapeFreeze && ShapeBuildCount > 0) {
+            memcpy(ShapeShown, ShapeBuild, sizeof(ShapeRow) * (size_t)ShapeBuildCount);
+            ShapeShownCount = ShapeBuildCount; ShapeShownFrame = Frame;
+            qsort(ShapeShown, (size_t)ShapeShownCount, sizeof(ShapeRow), ShapeOrder);
+            memcpy(LightShown, LightBuild, sizeof(LightRow) * (size_t)LightBuildCount);
+            LightShownCount = LightBuildCount;
+            qsort(LightShown, (size_t)LightShownCount, sizeof(LightRow), LightOrder);
+        }
+        ShapeWatch--;
+    }
+    ShapeBuildCount = 0;
+    LightBuildCount = 0;
+}
+void RiotFlashlightShadowShapesWatch(void) { ShapeWatch = 3; }
+void RiotFlashlightShadowShapeFreeze(int On) { ShapeFreeze = On != 0; }
+int RiotFlashlightShadowShapeList(RiotShadowShape *Out, int Room, unsigned *Frame) {
+    int N = ShapeShownCount < Room ? ShapeShownCount : Room;
+    if (Frame) *Frame = ShapeShownFrame;
+    for (int I = 0; I < N; I++) {
+        Out[I].Class = ShapeShown[I].Class; Out[I].Vertices = ShapeShown[I].Vertices; Out[I].Primitives = ShapeShown[I].Primitives;
+        Out[I].Draws = ShapeShown[I].Draws; Out[I].Nearest = ShapeShown[I].Nearest; Out[I].Behind = ShapeShown[I].Behind;
+        for (int F = 0; F < 5; F++) Out[I].Fate[F] = ShapeShown[I].Fate[F];
+        Out[I].LeftOut = SkipByShape(ShapeShown[I].Vertices, ShapeShown[I].Primitives);
+    }
+    return N;
+}
+void RiotFlashlightShadowShapeLeaveOut(unsigned Vertices, unsigned Primitives, int Out) {
+    Log("[shadowmap] [window] %s %ux%u %s the map", "shape", Vertices, Primitives, Out ? "left out of" : "put back into");
+    for (int I = 0; I < SkipShapeCount; I++) {
+        if (SkipShapeVertices[I] != Vertices || SkipShapePrimitives[I] != Primitives) continue;
+        if (!Out) {
+            for (int J = I; J + 1 < SkipShapeCount; J++) { SkipShapeVertices[J] = SkipShapeVertices[J + 1]; SkipShapePrimitives[J] = SkipShapePrimitives[J + 1]; }
+            SkipShapeCount--;
+        }
+        return;
+    }
+    if (Out && SkipShapeCount < MostSkipShapes) { SkipShapeVertices[SkipShapeCount] = Vertices; SkipShapePrimitives[SkipShapeCount] = Primitives; SkipShapeCount++; }
+}
+void RiotFlashlightShadowShapesFromIni(void) { ReadSkipShapes(); }
+int RiotFlashlightShadowShapeLine(char *Out, size_t Size) {
+    size_t Used = (size_t)snprintf(Out, Size, "sShadowMapSkipShapes=");
+    for (int I = 0; I < SkipShapeCount && Used + 24 < Size; I++)
+        Used += (size_t)snprintf(Out + Used, Size - Used, "%s%ux%u", I ? "," : "", SkipShapeVertices[I], SkipShapePrimitives[I]);
+    return SkipShapeCount;
+}
+/* 0.6.67m: the camera's place in a draw's object space is the point where the clip x, y and w of the draw's matrix are all zero (three equations, solved here by Cramer's rule); the view's forward,
+ * right and up are the gradients of w, x and y. 0 when the matrix has no such point. */
+static int CameraFrame(const double M[4][4], double Camera[3], double Forward[3], double Right[3], double Up[3]) {
+    const int Row[3] = { 0, 1, 3 };
+    double A[3][3], B[3];
+    for (int I = 0; I < 3; I++) { for (int J = 0; J < 3; J++) A[I][J] = M[Row[I]][J]; B[I] = -M[Row[I]][3]; }
+    const double Det = A[0][0] * (A[1][1] * A[2][2] - A[1][2] * A[2][1]) - A[0][1] * (A[1][0] * A[2][2] - A[1][2] * A[2][0]) + A[0][2] * (A[1][0] * A[2][1] - A[1][1] * A[2][0]);
+    if (fabs(Det) < 1e-30) return 0;
+    for (int K = 0; K < 3; K++) {
+        double T[3][3];
+        for (int I = 0; I < 3; I++) for (int J = 0; J < 3; J++) T[I][J] = J == K ? B[I] : A[I][J];
+        Camera[K] = (T[0][0] * (T[1][1] * T[2][2] - T[1][2] * T[2][1]) - T[0][1] * (T[1][0] * T[2][2] - T[1][2] * T[2][0]) + T[0][2] * (T[1][0] * T[2][1] - T[1][1] * T[2][0])) / Det;
+    }
+    for (int I = 0; I < 3; I++) { Forward[I] = M[3][I]; Right[I] = M[0][I]; Up[I] = M[1][I]; }
+    Normalise(Forward); Normalise(Right); Normalise(Up);
+    return 1;
+}
+/* Where a draw's light is in the camera's own axes (ahead, to the right, up) and how far its aim is from the view's forward: the same for every draw of one frame, whatever the draw's object space. */
+static int LightInCamera(const double M[4][4], const double Light[3], const double Direction[3], double Out[3], double *Angle) {
+    double Camera[3], Forward[3], Right[3], Up[3];
+    if (!CameraFrame(M, Camera, Forward, Right, Up)) return 0;
+    const double Rel[3] = { Light[0] - Camera[0], Light[1] - Camera[1], Light[2] - Camera[2] };
+    Out[0] = Dot(Rel, Forward); Out[1] = Dot(Rel, Right); Out[2] = Dot(Rel, Up);
+    if (Angle) { double D[3] = { Direction[0], Direction[1], Direction[2] }; Normalise(D); *Angle = acos(fmax(-1.0, fmin(1.0, Dot(D, Forward)))) * 180.0 / 3.14159265358979; }
+    return 1;
+}
+/* 0.6.67o/p: a light that cannot be the flashlight: aimed more than AimLimit degrees off the camera's view, or (0.6.67p) farther than LightRange metres from the camera. Seen in the light table: the flashlight is
+ * within 2.2 m of the camera in every frame (1.1 m behind it in first person), a lamp pointing nearly the same way (7.7 degrees off) was 12.7 m to its right and won the reference by 43 draws to 39. */
+static int OtherLight(const double M[4][4], const double Light[3], const double Direction[3]) {
+    if (AimLimit <= 0.0f && LightRange <= 0.0f) return 0;
+    double Place[3], Angle;
+    if (!LightInCamera(M, Light, Direction, Place, &Angle)) return 0;
+    if (AimLimit > 0.0f && Angle > (double)AimLimit) return 1;
+    if (LightRange > 0.0f && sqrt(Place[0] * Place[0] + Place[1] * Place[1] + Place[2] * Place[2]) > (double)LightRange * UnitsMetre()) return 1;
+    return 0;
+}
+/* 0.6.67m: where the light is, seen from the camera of the last on-screen draw of each kind (0 spot, 1 mask). The camera's place in the draw's object space is the point where the clip x, y and w
+ * of the matrix are all zero (three equations, solved here); the view's forward, right and up are the gradients of w, x and y. The units are the game's (4096 to the metre in The Suffering). */
+int RiotFlashlightShadowPoseInfo(int Class, RiotShadowPose *Out) {
+    memset(Out, 0, sizeof *Out);
+    if (Class < 0 || Class > 1 || !PoseSeen[Class].Have) return 0;
+    const PoseNote *const P = &PoseSeen[Class];
+    const double (*M)[4] = P->Matrix;
+    double Camera[3], Forward[3], Right[3], Up[3];
+    if (!CameraFrame(M, Camera, Forward, Right, Up)) return 0;
+    double Light[3] = { P->Light[0], P->Light[1], P->Light[2] }, Direction[3] = { P->Direction[0], P->Direction[1], P->Direction[2] };
+    Normalise(Direction);
+    for (int Moved = 0; Moved < 2; Moved++) {
+        if (Moved) { MoveToApex(Light, Direction); }
+        double Rel[3] = { Light[0] - Camera[0], Light[1] - Camera[1], Light[2] - Camera[2] };
+        double *const Along = Moved ? &Out->MovedAlong : &Out->Along, *const Side = Moved ? &Out->MovedSide : &Out->Side, *const Height = Moved ? &Out->MovedUp : &Out->Up;
+        *Along = Dot(Rel, Forward); *Side = Dot(Rel, Right); *Height = Dot(Rel, Up);
+        if (!Moved) Out->Distance = sqrt(Dot(Rel, Rel));
+    }
+    Out->Angle = acos(fmax(-1.0, fmin(1.0, Dot(Direction, Forward)))) * 180.0 / 3.14159265358979;
+    Out->LightW = M[3][0] * P->Light[0] + M[3][1] * P->Light[1] + M[3][2] * P->Light[2] + M[3][3];
+    Out->Falloff = P->Falloff; Out->Frame = P->Frame; Out->UnitsPerMetre = UnitsMetre(); Out->ApexMoved = ApexLearned && FrameCount - MaskFrame <= 120;
+    Out->Have = 1;
+    return 1;
+}
+/* 0.6.67n: the lights of the last frame the page saw, and solo for one of them. */
+int RiotFlashlightShadowLightList(RiotShadowLight *Out, int Room) {
+    const int N = LightShownCount < Room ? LightShownCount : Room;
+    for (int I = 0; I < N; I++) {
+        const LightRow *const L = &LightShown[I];
+        Out[I].Class = L->Class; Out[I].Along = L->Place[0]; Out[I].Side = L->Place[1]; Out[I].Up = L->Place[2];
+        Out[I].Distance = sqrt(L->Place[0] * L->Place[0] + L->Place[1] * L->Place[1] + L->Place[2] * L->Place[2]); Out[I].Angle = L->Angle; Out[I].Draws = L->Draws;
+        for (int F = 0; F < 5; F++) Out[I].Fate[F] = L->Fate[F];
+        Out[I].Solo = SoloLightOn && SameLight(L->Class, L->Place, SoloLightClass, SoloLightPlace);
+    }
+    return N;
+}
+void RiotFlashlightShadowSoloLight(int On, int Class, double Along, double Side, double Up) {
+    SoloLightOn = On != 0; SoloLightClass = Class ? 1 : 0; SoloLightPlace[0] = Along; SoloLightPlace[1] = Side; SoloLightPlace[2] = Up;
+    if (On) Log("[shadowmap] [window] solo light on: only the %s draws lit by the light at %.0f ahead, %.0f right, %.0f up of the camera go into the map", Class ? "mask" : "spot", Along, Side, Up);
+    else Log("[shadowmap] [window] solo light off");
+}
+double RiotFlashlightShadowUnitsPerMetre(void) { return UnitsMetre(); }
+void RiotFlashlightShadowSolo(int On, int Class, unsigned Vertices, unsigned Primitives) {
+    SoloOn = On != 0; SoloClass = Class ? 1 : 0; SoloVertices = Vertices; SoloPrimitives = Primitives;
+    Log("[shadowmap] [window] solo %s", On ? (Class ? "on: only the mask shape is drawn into the map" : "on: only one spot shape is drawn into the map") : "off");
+    if (On) Log("[shadowmap] [window]   solo shape: %s %ux%u", Class ? "mask" : "spot", Vertices, Primitives);
+}
+int RiotFlashlightShadowSoloGet(int *Class, unsigned *Vertices, unsigned *Primitives) {
+    if (Class) *Class = SoloClass;
+    if (Vertices) *Vertices = SoloVertices;
+    if (Primitives) *Primitives = SoloPrimitives;
+    return SoloOn;
+}
+void RiotFlashlightShadowNear(float Metres) { NearCut = Metres < 0.0f ? 0.0f : Metres > 3.0f ? 3.0f : Metres; }
+float RiotFlashlightShadowNearGet(void) { return NearCut; }
+void RiotFlashlightShadowViewSize(int Pixels) { ViewSize = Pixels < 128 ? 128 : Pixels > 1000 ? 1000 : Pixels; }
+int RiotFlashlightShadowViewSizeGet(void) { return ViewSize; }
+/* The page's "Write to the log": the pose of both lights, the solo, the skip line and the table of shapes as the page shows it. */
+void RiotFlashlightShadowWriteLog(const char *Why) {
+    char Line[1024];
+    RiotFlashlightShadowShapeLine(Line, sizeof Line);
+    Log("[shadowmap] [window] %s: frame %u, %d shapes shown; %s; solo %s", Why, ShapeShownFrame, ShapeShownCount, Line, SoloOn ? "on" : "off");
+    Log("[shadowmap] [window]   aim limit %.1f degrees, light range %.1f m: draws of other lights left out so far: spot %u, mask %u; lookups of other lights left lit: %u", (double)AimLimit, (double)LightRange, AimRejected[0], AimRejected[1], AimRejectedLookups);
+    for (int Class = 0; Class < 2; Class++) {
+        RiotShadowPose Pose;
+        if (!RiotFlashlightShadowPoseInfo(Class, &Pose)) { Log("[shadowmap] [window]   %s light: no draw seen yet", Class ? "mask" : "spot"); continue; }
+        Log("[shadowmap] [window]   %s light (frame %u), seen from the camera: %.0f ahead, %.0f to the right, %.0f up (%.2f m away; the cone's apex moved by the learned back-off: %.0f ahead, %.0f right, %.0f up%s), light depth w %.0f, aim %.1f degrees from the view's forward, fall-off %g",
+            Class ? "mask" : "spot", Pose.Frame, Pose.Along, Pose.Side, Pose.Up, Pose.Distance / Pose.UnitsPerMetre, Pose.MovedAlong, Pose.MovedSide, Pose.MovedUp, Pose.ApexMoved ? "" : " (not moved now)", Pose.LightW, Pose.Angle, Pose.Falloff);
+    }
+    for (int I = 0; I < LightShownCount; I++) {
+        const LightRow *const L = &LightShown[I];
+        Log("[shadowmap] [window]   light %d (%s): %.0f ahead, %.0f right, %.0f up of the camera (%.2f m), aimed %.1f degrees off the view; %u draws (d %u, a %u, o %u, b %u, s %u)%s", I, L->Class ? "mask" : "spot", L->Place[0], L->Place[1], L->Place[2],
+            sqrt(L->Place[0] * L->Place[0] + L->Place[1] * L->Place[1] + L->Place[2] * L->Place[2]) / UnitsMetre(), L->Angle, L->Draws, L->Fate[0], L->Fate[1], L->Fate[2], L->Fate[3], L->Fate[4], SoloLightOn && SameLight(L->Class, L->Place, SoloLightClass, SoloLightPlace) ? " [SOLO]" : "");
+    }
+    for (int I = 0; I < ShapeShownCount; I++) {
+        const ShapeRow *const R = &ShapeShown[I];
+        Log("[shadowmap] [window]   %s %ux%u: %u draws (d %u, a %u, o %u, b %u, s %u), nearest origin %.0f%s%s", R->Class ? "mask" : "spot", R->Vertices, R->Primitives, R->Draws, R->Fate[0], R->Fate[1], R->Fate[2], R->Fate[3], R->Fate[4], R->Nearest,
+            R->Behind ? ", behind the camera: " : "", R->Behind ? "yes" : "");
+    }
 }
 static int SkipByIndex(unsigned Index) {
     for (int I = 0; I < SkipDrawCount; I++) if (SkipDraws[I] == Index) return 1;
@@ -771,7 +1038,10 @@ static void LightBasis(const double Direction[3], const double *UpHint, double F
 static void BuildLight(Matrix L, const double Light[3], const double Direction[3], double Falloff, const double *UpHint, double *FarOut) {
     double F[3], Right[3], Up[3];
     LightBasis(Direction, UpHint, F, Right, Up);
-    const double Far = Falloff > 0 ? 1.0 / sqrt(Falloff) : 24576.0, Near = Far / 60.0, Scale = 1.0 / tan((double)HalfAngle * 3.14159265358979 / 180.0), A = Far / (Far - Near);
+    const double Far = Falloff > 0 ? 1.0 / sqrt(Falloff) : 24576.0, Scale = 1.0 / tan((double)HalfAngle * 3.14159265358979 / 180.0);
+    double Near = Far / 60.0;
+    if (NearCut > 0.0f) { const double Wanted = (double)NearCut * UnitsMetre(); if (Wanted > Near) Near = Wanted; if (Near > Far * 0.5) Near = Far * 0.5; }   /* 0.6.67s */
+    const double A = Far / (Far - Near);
     memset(L, 0, sizeof(Matrix));
     /* The first row is negated: the game's space is mirrored against a left-handed Right = Up x Forward (measured on the corner view of mode 3, which came out left to right). */
     for (int I = 0; I < 3; I++) { L[0][I] = -Scale * Right[I]; L[1][I] = Scale * Up[I]; L[2][I] = A * F[I]; L[3][I] = F[I]; }
@@ -1090,6 +1360,23 @@ static int BlendedAdmitted(const Recorded *R) {
     const Consumer *const C = CutWear(R);
     return C != NULL && (int)C->AlphaRef >= BlendedRef;
 }
+/* 0.6.67r: the terrain is drawn by the engine's layer loop (FUN_004994f0): a base layer and distance-faded layers over it, all with the blend states on. The log of 0.6.67q showed the base layer's draws (72 vertices x 144
+ * primitives, texture 128x128 DXT1, depth write on, alpha test off) all left out as blended, which is why the ground was not in the map. A blended draw that writes depth and has no alpha test is a surface for the map. */
+static int OpaqueBlendedAdmitted(const Saved *G) {
+    int ZWrite = 0, Test = 1;
+    for (int I = 0; I < StatesTouched; I++) {
+        if (TouchedStates[I] == D3DRS_ZWRITEENABLE) ZWrite = G->States[I] != 0;
+        if (TouchedStates[I] == D3DRS_ALPHATESTENABLE) Test = G->States[I] != 0;
+    }
+    return ZWrite && !Test;
+}
+/* 0.6.67w: an additive blend (destination = one: flames, glows, sparks) adds light and never blocks it. The campfire's Fire model (3_0319, 28 vertices x 14 primitives) was let into the map by the two rules above and cast striped shadows.
+ * Destination blend is not among TouchedStates, so the live value is still the game's own. */
+static int AdditiveBlend(void) {
+    DWORD Dest = 0;
+    IDirect3DDevice9_GetRenderState(Device, D3DRS_DESTBLEND, &Dest);
+    return Dest == D3DBLEND_ONE;
+}
 static void ReplayInlineWork(const Recorded *R) {
     if (!CreateResources()) { Failed = 1; Log("[shadowmap] given up: the resources could not be made"); return; }
     Busy = 1;
@@ -1105,11 +1392,16 @@ static void ReplayInlineWork(const Recorded *R) {
     if (Mode != 7) {
         HaveUp = CameraUp(R->Matrix, CameraUpOfDraw);
         const int Class = R->Forced ? 1 : 0;
-        TallyScreen(Class, R->Matrix, R->Light);
-        RelockReference(Class);
-        OnCamera = SameScreen(Class, R->Matrix, R->Light, 1);
+        int AimOk = 1;   /* 0.6.67o: the flashlight is aimed along the camera's view; a lamp or a searchlight is not (the page's light table showed a tower's light, 17 m away and 83 degrees off, win the reference) */
+        if (OtherLight(R->Matrix, R->Light, R->Direction)) { AimOk = 0; AimRejected[Class]++; }   /* 0.6.67p: or is farther from the camera than the flashlight can be */
+        if (AimOk) {
+            TallyScreen(Class, R->Matrix, R->Light);
+            RelockReference(Class);
+            OnCamera = SameScreen(Class, R->Matrix, R->Light, 1);
+        } else OnCamera = 0;
         if (OnCamera && !R->Cutout) { TallyPose(R, HaveUp ? CameraUpOfDraw : NULL); NoteCamera(Class, R->Matrix, R->Light, R->Direction); }   /* 0.6.56u: not for the fence pieces, see Recorded */
         if (OnCamera && R->Forced && !R->Cutout) NoteMaskApex(R);
+        if (OnCamera && !R->Cutout && ShapeWatch > 0) NotePose(R->Forced ? 1 : 0, R);
         if (OnCamera && !R->Forced) {   /* 0.6.56r */
             for (int Row = 0; Row < 4; Row++) for (int Column = 0; Column < 4; Column++) SpotPose[Row][Column] = (float)R->Matrix[Row][Column];
             for (int I = 0; I < 3; I++) { SpotPose[4][I] = (float)R->Light[I]; SpotPose[5][I] = (float)R->Direction[I]; }
@@ -1180,8 +1472,10 @@ static void ReplayInlineWork(const Recorded *R) {
         char Fate = 'd';
         int Cut = 0;
         if (!OnCamera) { OffCamera++; if (R->Forced) OffMask++; Fate = 'o'; }
-        else if (Skip && !R->Forced && !BlendedAdmitted(R)) { Blended++; Fate = 'b'; }
+        else if (Skip && !R->Forced && (AdditiveBlend() || (!BlendedAdmitted(R) && !OpaqueBlendedAdmitted(&Game)))) { Blended++; Fate = 'b'; }
         else if (SkipBySize(R->NumVertices) || SkipByIndex(Inlined) || SkipByShape(R->NumVertices, R->Count)) { SkippedBySize++; Fate = 's'; }
+        else if (SoloOn && !((R->Forced ? 1 : 0) == SoloClass && R->NumVertices == SoloVertices && R->Count == SoloPrimitives)) { SkippedBySize++; Fate = 's'; }   /* 0.6.67m: solo */
+        else if (SoloLightLeaves(R)) { SkippedBySize++; Fate = 's'; }   /* 0.6.67n: solo light */
         else {
             const Consumer *const Wear = CutWear(R);
             StageZero Old;
@@ -1192,6 +1486,7 @@ static void ReplayInlineWork(const Recorded *R) {
             Cut = Wear != NULL;
             if (Skip && !R->Forced) { BlendedLetIn++; Fate = 'a'; }   /* 0.6.56v */
         }
+        NoteShape(R, Fate);
         if (DumpThisFrame) NoteDump(R, Inlined, Fate, Cut);
         Note(StepRestoreTarget, IDirect3DDevice9_SetRenderTarget(Device, 0, OldTarget));
         Note(StepRestoreDepth, IDirect3DDevice9_SetDepthStencilSurface(Device, OldDepth));
@@ -1222,6 +1517,7 @@ static int LookupWork(int Class, void *D3D, const float *Rows, const float Light
     double Where[3] = { Light[0], Light[1], Light[2] };
     const double Dir[3] = { Direction[0], Direction[1], Direction[2] };
     if (Class == 0) MoveToApex(Where, Dir);   /* the same point the map was drawn from (a mask draw's light is the apex already) */
+    if (OtherLight(M, Where, Dir)) { AimRejectedLookups++; return 0; }   /* 0.6.67o: another light than the flashlight (see ReplayInlineWork): lit, nothing known about it */
     if (!SameScreen(Class, M, Where, 0)) { OffLookups++; return 0; }   /* another camera: lit, nothing known about it */
     double Hint[3];
     const int HaveUp = CameraUp(M, Hint);
@@ -1337,6 +1633,7 @@ static void EndFrameWork(void *D3D, unsigned Frame) {
         ProbeEndOfFrame(FramesShown);   /* 0.6.56t: the summary of the probed frame, and arms the next one */
         if (FramesShown % 300 == 150) ConsumerPurge();
         SizeCount = 0;
+        ShapeEndFrame(Frame);
         if (DumpThisFrame) { PrintDump(Frame); DumpThisFrame = 0; }
         if (DumpKey > 0) {   /* the key is read once a frame; its press lists the next frame's draws */
             const int Down = (GetAsyncKeyState(DumpKey) & 0x8000) != 0;

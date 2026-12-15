@@ -44,6 +44,7 @@
 #include "RiotHitch.h"
 #include "RiotLive.h"
 #include "RiotFlashlightShadow.h"
+#include "RiotLightWire.h"
 #include "RiotPixelShaderData.h"
 #include "RiotDevice.h"
 #define COBJMACROS
@@ -354,7 +355,7 @@ typedef HRESULT (STDMETHODCALLTYPE *DrawIndexedType)(void *, DWORD, INT, UINT, U
 
 typedef struct { void *Shader; int Slot, Cap, PlainTransform, Rewritten; int Kind, Lights, Points, LightSlot[11]; void *Variant, *Pixel; } SpotShader;   /* Rewritten 0: only kept so the shadow map can record its draws; Kind 0 spot, 1 directional only (Variant: the shader with the light left out), -1 neither */
 static SpotShader SpotShaders[TableSize];
-static float ReachScale = 1.0f, BrightnessScale = 1.0f;   /* 0.6.61l: [AdvancedVideo] fFlashlightReach and fFlashlightBrightness, live in the window */
+static float ReachScale = 1.0f, BrightnessScale = 1.0f;   /* 0.6.61l: [AdvancedVideo] fFlashlightLength and fFlashlightRadius, live in the window */
 float RiotFlashlightReachScale(void) { return ReachScale; }
 static const SpotShader *CurrentSpot;       /* the vertex shader the game has set, when it is one with a spot block we rewrote */
 static const SpotShader *CurrentDirectional; /* ... or one whose only lights are directional (0.6.48h) */
@@ -734,6 +735,7 @@ static int Prepare(void *Device) {
     memcpy(Data[1], Constants[E->Slot + 1], sizeof Data[1]);
     Data[0][3] *= BrightnessScale;                            /* 0.6.61l: the light's strength: the pool is where it is bright enough, so a stronger light is a wider one */
     Data[1][3] /= ReachScale * ReachScale;                    /* the fall-off is 1 / reach squared */
+    if (E->PlainTransform) RiotLightWireNote((const float (*)[4])Constants, Data[0], Data[1]);   /* 0.6.67f: [Debug] iLightWireframe draws the light as the shader has it */
     memcpy(Data[2], Constants[E->Slot + 2], sizeof Data[2]);
     const float Half = Constants[51][1] > 0.0f ? Constants[51][1] : 0.5f;
     Data[3][0] = Constants[30][0]; Data[3][1] = Constants[30][1]; Data[3][3] = Half;
@@ -772,6 +774,9 @@ static int Prepare(void *Device) {
  * a projected texture...). A measurement: nothing is drawn differently. */
 static IDirect3DPixelShader9 *MaskPixel;   /* 0.6.51k: the mask's pixel shader with the flashlight's shadow (NULL: the game's mask is left as it is) */
 static int MaskReceive, MaskView;   /* MaskView: [Debug] MaskShadowView, 0 normal, 1 the shadow alone, 2 the shadow upside down */
+/* 0.6.67m: the window's page changes what the mask of the cone shows while playing. */
+void RiotPixelLightMaskViewSet(int View) { MaskView = View < 0 || View > 2 ? 0 : View; Log("[pixellight] [window] the mask of the cone shows %s", MaskView == 0 ? "the game's picture" : MaskView == 1 ? "the shadow alone" : "the shadow upside down"); }
+int RiotPixelLightMaskViewGet(int *Available) { if (Available) *Available = MaskReceive && MaskPixel != NULL; return MaskView; }
 static unsigned MaskReceived, MaskNoMap;
 static float ProjectionPose[8][4];   /* the last mask draw's matrix (0 to 3), the flashlight's apex in its object space (4) and direction (5, fall-off in w) */
 static float SpotFalloff;   /* 0.6.51f: the fall-off of the last spot block recorded (the flashlight's reach on characters is 1 / sqrt of it; Ties That Bind: 0.00444445, 15 units) */
@@ -1054,12 +1059,123 @@ static void NoteGlow(void) {
     RiotVolumeFogNoteLights((const float (*)[4])Constants, E->LightSlot + (E->Lights - E->Points), E->Points);
 }
 
+/* 0.6.67q (measurement, nothing changes): why is the terrain not in the flashlight's depth map? The map records a draw only when its vertex shader has a spot block and starts with m4x4 r0, v0, c0. On the F9 frame
+ * (ShadowMapDumpKey) the big draws (BigDrawPrimitives or more) are grouped by the engine's call site (found on the stack: the return address of the call to the engine's indexed-draw wrapper, The Suffering's
+ * Suffering.exe, FUN_0049c7d0, whose 8 call sites are listed in Ghidra), the vertex layout, the kind of vertex shader and the blend state, and written to the log with what the map did with them. A group that is
+ * big, many-primitived and not recorded is the terrain's candidate. The call site is 0 for a draw that does not come through the wrapper, or in another build of the executable. */
+#define EngineIndexedWrapper 0x0049C7D0u
+#define BigDrawPrimitives 100u
+#define MostBigGroups 48
+typedef struct { unsigned CallSite, Hash, Draws, Primitives, MostVertices, FirstVertices, FirstPrimitives, Type, ShaderBytes; int Kind, Blend, Indexed, Recorded; char Layout[320], Texture[96], Code[140]; } BigGroup;
+static BigGroup BigGroups[MostBigGroups];
+static unsigned BigCount, BigFrame, BigLeftOut;
+
+static unsigned EngineCallSite(void) {
+    const unsigned *const Stack = (const unsigned *)__builtin_frame_address(0);
+    for (unsigned I = 1; I < 160; I++) {
+        const unsigned After = Stack[I];
+        if (After < 0x00401005u || After >= 0x00700000u) continue;
+        const unsigned char *const Code = (const unsigned char *)(uintptr_t)After;
+        if (IsBadReadPtr(Code - 5, 5)) continue;
+        if (Code[-5] == 0xE8 && After + *(const unsigned *)(Code - 4) == EngineIndexedWrapper) return After - 5;
+    }
+    return 0;
+}
+
+static unsigned BigLayout(IDirect3DDevice9 *D, char *Out, size_t Size) {   /* the declaration's elements and the strides of the streams, with a hash of both */
+    unsigned Hash = 2166136261u; int At = 0;
+    Out[0] = 0;
+    IDirect3DVertexDeclaration9 *Declaration = NULL;
+    if (SUCCEEDED(IDirect3DDevice9_GetVertexDeclaration(D, &Declaration)) && Declaration) {
+        D3DVERTEXELEMENT9 Element[MAXD3DDECLLENGTH + 1]; UINT N = 0;
+        if (SUCCEEDED(IDirect3DVertexDeclaration9_GetDeclaration(Declaration, Element, &N)))
+            for (UINT E = 0; E < N && Element[E].Stream != 0xFF; E++) {
+                if (At < (int)Size - 48) At += snprintf(Out + At, Size - (size_t)At, "[s%u+%u type %u usage %u/%u]", (unsigned)Element[E].Stream, (unsigned)Element[E].Offset, (unsigned)Element[E].Type, (unsigned)Element[E].Usage, (unsigned)Element[E].UsageIndex);
+                Hash = (Hash ^ (unsigned)(Element[E].Stream | Element[E].Offset << 8 | Element[E].Type << 20 | Element[E].Usage << 24)) * 16777619u;
+                Hash = (Hash ^ (unsigned)Element[E].UsageIndex) * 16777619u;
+            }
+        IDirect3DVertexDeclaration9_Release(Declaration);
+    }
+    for (UINT S = 0; S < 7; S++) {
+        IDirect3DVertexBuffer9 *V = NULL; UINT Offset = 0, Stride = 0;
+        if (SUCCEEDED(IDirect3DDevice9_GetStreamSource(D, S, &V, &Offset, &Stride)) && V) {
+            if (At < (int)Size - 24) At += snprintf(Out + At, Size - (size_t)At, " stride%u=%u", S, Stride);
+            Hash = (Hash ^ (S << 16 | Stride)) * 16777619u;
+            IDirect3DVertexBuffer9_Release(V);
+        }
+    }
+    return Hash;
+}
+
+static void BigFlush(void) {   /* the F9 frame is over: its groups go to the log */
+    if (!BigCount || BigFrame == Frames) return;
+    static const char *const Names[] = { "no light shader", "spot, plain transform", "spot, other transform", "projection", "directional" };
+    Log("[shadowmap] [big draws] frame %u: %u groups of %u primitives or more (%u more groups did not fit)", BigFrame, BigCount, BigDrawPrimitives, BigLeftOut);
+    for (unsigned I = 0; I < BigCount; I++) {
+        const BigGroup *const G = &BigGroups[I];
+        Log("[shadowmap] [big draws]   call site %08X, %s, %s, layout %08X, %u draws, %u primitives, up to %u vertices, first %u vertices x %u primitives, type %u, blend %d, %s, vertex shader %u bytes: %s",
+            G->CallSite, G->Recorded ? "RECORDED in the map" : "NOT recorded", Names[G->Kind], G->Hash, G->Draws, G->Primitives, G->MostVertices, G->FirstVertices, G->FirstPrimitives, G->Type, G->Blend, G->Indexed ? "indexed" : "not indexed", G->ShaderBytes, G->Code);
+        Log("[shadowmap] [big draws]     %s; %s; layout %s", G->Texture, G->Indexed ? "indexed" : "not indexed", G->Layout);
+    }
+    BigCount = 0; BigLeftOut = 0;
+}
+
+static void BigNote(void *Self, int Indexed, DWORD Type, UINT Vertices, UINT Primitives) {
+    if (!RiotFlashlightShadowDumping() || Primitives < BigDrawPrimitives) return;
+    IDirect3DDevice9 *const D = (IDirect3DDevice9 *)Self;
+    const int Recorded = RiotFlashlightShadowWanted() && CurrentSpot && CurrentSpot->PlainTransform;
+    const int Kind = CurrentSpot ? (CurrentSpot->PlainTransform ? 1 : 2) : CurrentProjection ? 3 : CurrentDirectional ? 4 : 0;
+    const int Blend = (int)SurveyState(D, D3DRS_ALPHABLENDENABLE);
+    char Layout[320];
+    const unsigned Hash = BigLayout(D, Layout, sizeof Layout), CallSite = Indexed ? EngineCallSite() : 0;
+    if (!BigCount) BigFrame = Frames;
+    BigGroup *G = NULL;
+    for (unsigned I = 0; I < BigCount && !G; I++) if (BigGroups[I].CallSite == CallSite && BigGroups[I].Hash == Hash && BigGroups[I].Kind == Kind && BigGroups[I].Blend == Blend && BigGroups[I].Indexed == Indexed) G = &BigGroups[I];
+    if (!G) {
+        if (BigCount >= MostBigGroups) { BigLeftOut++; return; }
+        G = &BigGroups[BigCount++];
+        memset(G, 0, sizeof *G);
+        G->CallSite = CallSite; G->Hash = Hash; G->Kind = Kind; G->Blend = Blend; G->Indexed = Indexed; G->Recorded = Recorded;
+        G->FirstVertices = Vertices; G->FirstPrimitives = Primitives; G->Type = (unsigned)Type;
+        snprintf(G->Layout, sizeof G->Layout, "%s", Layout);
+        snprintf(G->Texture, sizeof G->Texture, "no texture in stage 0");
+        IDirect3DBaseTexture9 *T = NULL;
+        if (SUCCEEDED(IDirect3DDevice9_GetTexture(D, 0, &T)) && T) {
+            D3DSURFACE_DESC Desc;
+            if (IDirect3DBaseTexture9_GetType(T) == D3DRTYPE_TEXTURE && SUCCEEDED(IDirect3DTexture9_GetLevelDesc((IDirect3DTexture9 *)T, 0, &Desc))) {
+                const unsigned F = (unsigned)Desc.Format;
+                if (F > 0xFFFFu) snprintf(G->Texture, sizeof G->Texture, "stage 0 texture %c%c%c%c %ux%u", (char)(F & 255), (char)(F >> 8 & 255), (char)(F >> 16 & 255), (char)(F >> 24 & 255), (unsigned)Desc.Width, (unsigned)Desc.Height);
+                else snprintf(G->Texture, sizeof G->Texture, "stage 0 texture format %u %ux%u", F, (unsigned)Desc.Width, (unsigned)Desc.Height);
+            } else snprintf(G->Texture, sizeof G->Texture, "stage 0 texture of another kind");
+            IDirect3DBaseTexture9_Release(T);
+        }
+        snprintf(G->Code, sizeof G->Code, "no vertex shader");
+        IDirect3DVertexShader9 *VS = NULL;
+        if (SUCCEEDED(IDirect3DDevice9_GetVertexShader(D, &VS)) && VS) {
+            UINT Bytes = 0;
+            if (SUCCEEDED(IDirect3DVertexShader9_GetFunction(VS, NULL, &Bytes)) && Bytes) {
+                DWORD Words[1024]; UINT Got = Bytes;
+                G->ShaderBytes = Bytes;
+                if (Bytes <= sizeof Words && SUCCEEDED(IDirect3DVertexShader9_GetFunction(VS, Words, &Got))) {
+                    int At = snprintf(G->Code, sizeof G->Code, "first words");
+                    for (unsigned W = 0; W < 8 && W * 4 < Got && At < (int)sizeof G->Code - 12; W++) At += snprintf(G->Code + At, sizeof G->Code - (size_t)At, " %08X", (unsigned)Words[W]);
+                } else snprintf(G->Code, sizeof G->Code, "code not read");
+            }
+            IDirect3DVertexShader9_Release(VS);
+        }
+    }
+    G->Draws++; G->Primitives += Primitives;
+    if (Vertices > G->MostVertices) G->MostVertices = Vertices;
+}
+
 static HRESULT STDMETHODCALLTYPE WatchedDraw(void *Self, DWORD Type, UINT Start, UINT Count) {
     if (RiotFlashlightShadowBusy()) return OriginalDraw(Self, Type, Start, Count);
+    BigFlush();
     NoteGlow();
     if (SkipMask && SkipThisDraw(Self)) return S_OK;
     if (SurveyOn) SurveyDraw(Self, 0, Count);
     LightsDump(Self, 0, Count, Count);
+    BigNote(Self, 0, Type, 0, Count);
     if (TraceVertices) TraceDraw(Self, 0, 0, Count);
     int Projected = 0;
     if (CurrentSpot && RiotFlashlightShadowWanted()) {
@@ -1079,10 +1195,12 @@ static HRESULT STDMETHODCALLTYPE WatchedDraw(void *Self, DWORD Type, UINT Start,
 
 static HRESULT STDMETHODCALLTYPE WatchedDrawIndexed(void *Self, DWORD Type, INT Base, UINT Min, UINT Vertices, UINT Start, UINT Count) {
     if (RiotFlashlightShadowBusy()) return OriginalDrawIndexed(Self, Type, Base, Min, Vertices, Start, Count);
+    BigFlush();
     NoteGlow();
     if (SkipMask && SkipThisDraw(Self)) return S_OK;
     if (SurveyOn) SurveyDraw(Self, 1, Count);
     LightsDump(Self, 1, Vertices, Count);
+    BigNote(Self, 1, Type, Vertices, Count);
     if (TraceVertices) TraceDraw(Self, 1, Vertices, Count);
     if (RiotFlashlightShadowWanted()) RiotFlashlightShadowNoteConsumer(Self, Base, Start, Count);
     int Projected = 0;
@@ -1396,20 +1514,21 @@ static void DeviceCreated(void *Device, HWND Window) {
 
 void RiotPixelLightApply(void) {
     SpotRewriteMode = IniInt("Debug", "SpotRewrite", 0);
-    if (!SpotRewriteMode && IniInt("AdvancedVideo", "FlashlightPerPixel", 0)) SpotRewriteMode = 3;
+    const int PerPixel = IniInt("AdvancedVideo", "PerPixelLightning", IniInt("AdvancedVideo", "LightsPerPixel", 0));   /* 0.6.67b: one key for the flashlight and the lights (FlashlightPerPixel is gone) */
+    if (!SpotRewriteMode && PerPixel) SpotRewriteMode = 3;
     SpotRewriteLog = IniInt("Debug", "SpotRewriteTest", 0) || SpotRewriteMode;
-    DirectionalMode = SpotRewriteMode == 3 && IniInt("AdvancedVideo", "PerPixelLightning", IniInt("AdvancedVideo", "LightsPerPixel", 0));   /* 0.6.58e: renamed; the old name is still read. The pixel path is the flashlight's */
+    DirectionalMode = SpotRewriteMode == 3 && PerPixel;   /* 0.6.58e: renamed; the old name is still read. The pixel path is the flashlight's */
     LightDebug = DirectionalMode ? IniInt("Debug", "LightDebug", 0) : 0;
-    ReachScale = IniFloat("AdvancedVideo", "FlashlightReach", 1.0f);
-    BrightnessScale = IniFloat("AdvancedVideo", "FlashlightBrightness", 1.0f);
+    ReachScale = IniFloat("AdvancedVideo", "FlashlightLength", 1.0f);
+    BrightnessScale = IniFloat("AdvancedVideo", "FlashlightRadius", 1.0f);
     if (!(ReachScale >= 0.1f)) ReachScale = 0.1f;
     if (ReachScale > 8.0f) ReachScale = 8.0f;
     if (!(BrightnessScale >= 0.0f)) BrightnessScale = 0.0f;
     if (BrightnessScale > 16.0f) BrightnessScale = 16.0f;
     if (SpotRewriteMode == 3) {   /* only the flashlight drawn per pixel can be changed */
-        RiotLiveRegister("Flashlight", "Reach (x the game's)", "AdvancedVideo", "fFlashlightReach", &ReachScale, 0.25f, 4.0f, 1.0f);
-        RiotLiveRegister("Flashlight", "Brightness and width (x the game's)", "AdvancedVideo", "fFlashlightBrightness", &BrightnessScale, 0.0f, 8.0f, 1.0f);
-        if (ReachScale != 1.0f || BrightnessScale != 1.0f) Log("[pixellight] flashlight: reach x%.2f, brightness x%.2f ([AdvancedVideo] FlashlightReach, FlashlightBrightness)", (double)ReachScale, (double)BrightnessScale);
+        RiotLiveRegister("Flashlight", "Length (x the game's)", "AdvancedVideo", "fFlashlightLength", &ReachScale, 0.25f, 4.0f, 1.0f);
+        RiotLiveRegister("Flashlight", "Radius (x the game's)", "AdvancedVideo", "fFlashlightRadius", &BrightnessScale, 0.0f, 8.0f, 1.0f);
+        if (ReachScale != 1.0f || BrightnessScale != 1.0f) Log("[pixellight] flashlight: length x%.2f, radius x%.2f ([AdvancedVideo] FlashlightLength, FlashlightRadius)", (double)ReachScale, (double)BrightnessScale);
     }
     ShadowProbe = IniInt("Debug", "ShadowProbe", 0);
     DrawSurvey = IniInt("Debug", "DrawSurvey", 0);
@@ -1417,9 +1536,9 @@ void RiotPixelLightApply(void) {
     DrawSkip = IniInt("Debug", "DrawSkip", 0);
     if (DrawSkip) Log("[drawskip] [Debug] DrawSkip=1: Ctrl+Shift+1 to 6 leave out the draws of one group each (spot block, lights but no spot, other vertex shader; without and with blending)");
     if (DrawSurvey) Log("[drawsurvey] [Debug] DrawSurvey=1: for one frame in 300 (from frame 600) the draws are grouped by what they are made of and written to the log");
-    if (IniInt("Debug", "ShadowMap", 0) && SpotRewriteMode != 3) Log("[shadowmap] [Debug] ShadowMap=1 needs [AdvancedVideo] FlashlightPerPixel=1: nothing will be drawn");
+    if (IniInt("Debug", "ShadowMap", 0) && SpotRewriteMode != 3) Log("[shadowmap] [Debug] ShadowMap=1 needs [AdvancedVideo] iPerPixelLightning=1: nothing will be drawn");
     if (!IniInt("Debug", "PixelShaderTest", 0) && !SpotRewriteLog) return;
     static const RiotDeviceHooks Hooks = { DeviceCreated, BeforeReset, AfterReset, BeforePresent, NULL };
     if (!RiotDeviceWatch(&Hooks)) Log("[pixellight] the device could not be watched");
-    else Log("[pixellight] FlashlightPerPixel=%d [Debug] PixelShaderTest=%d SpotRewriteTest=%d SpotRewrite=%d (mode in use): waiting for the device", IniInt("AdvancedVideo", "FlashlightPerPixel", 0), IniInt("Debug", "PixelShaderTest", 0), SpotRewriteLog, SpotRewriteMode);
+    else Log("[pixellight] PerPixelLightning=%d [Debug] PixelShaderTest=%d SpotRewriteTest=%d SpotRewrite=%d (mode in use): waiting for the device", PerPixel, IniInt("Debug", "PixelShaderTest", 0), SpotRewriteLog, SpotRewriteMode);
 }

@@ -14,7 +14,7 @@
 static const char *const Switches[] = {
     "iSkipIntro", "iShowVersion", "iBorderless", "iConfineCursorToScreen", "iHideCursor", "iIdleWhenInactive",
     "iWidescreen", "iOriginalHUDPos", "iOriginalCutsceneFraming", "iCinematicBlackBars",
-    "iAnisotropicGenerateMips", "iReflectionSquareTexture", "iFlashlightPerPixel", "iFlashlightDynamicShadow", "iFlashlightCone", "iPerPixelLightning", "iObjectsReceiveShadows",
+    "iAnisotropicGenerateMips", "iReflectionSquareTexture", "iFlashlightDynamicShadow", "iFlashlightCone", "iPerPixelLightning", "iObjectsReceiveShadows",
     "iRenderAllPortals", "iBlackAndWhite", "iColourGrading", "iConsoleRange",
     "iFontOutline", "iOutlineShadow", "iOutlineAll",
     "iFixVoiceEndDelay", "iFixSoundTailHold", "iEngineReverbThroughEax", "iReverbShortSounds",
@@ -30,10 +30,10 @@ static const char *const Switches[] = {
 #define Count(Array) ((int)(sizeof(Array) / sizeof((Array)[0])))
 
 static const OptionChoice ShadowFilter[] = {
-    { "0", "0 - hard edge (one texel)" }, { "1", "1 - smooth (2 x 2 texels)" }, { "2", "2 - soft (4 x 4 texels)" },
+    { "0", "0 - Sharp Shadows (One texel)" }, { "1", "1 - Smooth (2 x 2 texels)" }, { "2", "2 - Soft (4 x 4 texels)" },
 };
 static const OptionChoice ShadowCasters[] = {
-    { "0", "0 - the game's menu option" }, { "1", "1 - the player only" }, { "2", "2 - characters" }, { "3", "3 - everything" },
+    { "0", "0 - Original Behavior" }, { "1", "1 - Player only" }, { "2", "2 - Characters" }, { "3", "3 - All" },
 };
 static const OptionChoice ShadowSize[] = {
     { "128", NULL }, { "256", NULL }, { "512", NULL }, { "1024", NULL }, { "2048", NULL },
@@ -44,23 +44,23 @@ static const OptionChoice ReverbEnvironments[] = {
     { "sewerpipe", NULL }, { "alley", NULL }, { "forest", NULL }, { "city", NULL }, { "underwater", NULL },
 };
 static const OptionChoice VSyncModes[] = {
-    { "game", "game - Default" }, { "on", "on - every frame waits for the screen" }, { "off", "off - frames shown as soon as drawn (tearing)" },
+    { "game", "Original Behavior" }, { "on", "On (every frame waits for the screen)" }, { "off", "Off (frames shown at once, may tear)" },
 };
 static const OptionChoice BloomModes[] = {
-    { "0", "0 - no bloom" }, { "1", "1 - the game's own (lit objects only)" }, { "3", "3 - Enhanced" },
+    { "0", "Off" }, { "1", "On (the game's own, lit objects only)" }, { "3", "Enhanced" },
 };
-static const OptionChoice BloomThreshold[] = { { "0.0", NULL }, { "0.1", NULL }, { "0.25", "0.25 - On" }, { "0.4", NULL }, { "0.5", NULL }, { "0.75", NULL } };
-static const OptionChoice BloomLevels[] = { { "1", NULL }, { "2", NULL }, { "3", "3 - On" }, { "4", NULL } };
-static const OptionChoice VolumeFogModes[] = { { "0", "0 - off" }, { "1", "1 - on" }, { "2", "2 - shows only the fog (to tune it)" } };
-static const OptionChoice AnisotropicModes[] = { { "0", "0 - the game's own" }, { "2", NULL }, { "4", NULL }, { "8", NULL }, { "16", "16 (recommended)" } };
-static const OptionChoice SoftParticleModes[] = { { "0", "0 - off" }, { "1", "1 - on" }, { "2", "2 - shows only where they fade (to tune it)" } };
-static const OptionChoice LightShare[] = { { "0", "0 - off" }, { "0.5", NULL }, { "1.0", "1.0 - On" }, { "2.0", NULL }, { "4.0", NULL } };
-static const OptionChoice LightIntensity[] = { { "0", "0 - off" }, { "0.5", NULL }, { "1.0", "1.0 - on" }, { "2.0", NULL }, { "3.0", NULL } };
-static const OptionChoice OcclusionRadius[] = { { "0.25", NULL }, { "0.5", "0.5 - On" }, { "1.0", NULL }, { "2.0", NULL } };
-static const OptionChoice OcclusionResolution[] = { { "1", "1 - full size" }, { "2", "2 - half size (On)" }, { "4", "4 - quarter size" } };
-static const OptionChoice OcclusionBias[] = { { "0", "0 - none" }, { "0.08", NULL }, { "0.15", "0.15 - On" }, { "0.25", NULL }, { "0.4", NULL } };
-static const OptionChoice OcclusionSmoothing[] = { { "1", "1 - light" }, { "2", "2 - On" }, { "3", NULL }, { "4", NULL } };
-static const OptionChoice FogType[] = { { "planar", "planar - the game's own: depth in front of the camera" }, { "radial", "radial - distance from the camera" } };
+static const OptionChoice BloomThreshold[] = { { "0.0", NULL }, { "0.1", NULL }, { "0.25", "0.25 - Default" }, { "0.4", NULL }, { "0.5", NULL }, { "0.75", NULL } };
+static const OptionChoice BloomLevels[] = { { "1", NULL }, { "2", NULL }, { "3", "3 - Default" }, { "4", NULL } };
+static const OptionChoice VolumeFogModes[] = { { "0", "Off" }, { "1", "On" }, { "2", "Debug View Mode" } };
+static const OptionChoice AnisotropicModes[] = { { "0", "Original Behavior" }, { "2", NULL }, { "4", NULL }, { "8", NULL }, { "16", "16 (Recommended)" } };
+static const OptionChoice SoftParticleModes[] = { { "0", "Off" }, { "1", "On" }, { "2", "Debug View Mode" } };
+static const OptionChoice LightShare[] = { { "0", "Off" }, { "0.5", NULL }, { "1.0", "1.0 - Default" }, { "2.0", NULL }, { "4.0", NULL } };
+static const OptionChoice LightIntensity[] = { { "0", "Off" }, { "0.5", NULL }, { "1.0", "1.0 - Default" }, { "2.0", NULL }, { "3.0", NULL } };
+static const OptionChoice OcclusionRadius[] = { { "0.25", NULL }, { "0.5", "0.5 - Default" }, { "1.0", NULL }, { "2.0", NULL } };
+static const OptionChoice OcclusionResolution[] = { { "1", "1 - Full" }, { "2", "2 - Half" }, { "4", "4 - Quarter" } };
+static const OptionChoice OcclusionBias[] = { { "0", "Off" }, { "0.08", NULL }, { "0.15", "0.15 - Default" }, { "0.25", NULL }, { "0.4", NULL } };
+static const OptionChoice OcclusionSmoothing[] = { { "1", "1 - light" }, { "2", "2 - Default" }, { "3", NULL }, { "4", NULL } };
+static const OptionChoice FogType[] = { { "planar", "Planar - Default" }, { "radial", "Radial" } };
 static const OptionChoice ReverbSounds[] = { { "3d", NULL }, { "all", NULL } };
 static const OptionChoice ButtonNames[] = {
     { "auto", NULL }, { "generic", NULL }, { "xbox", NULL }, { "playstation", NULL }, { "nintendo", NULL }, { "off", NULL },
@@ -78,31 +78,31 @@ static const OptionChoice LayoutsTTB[] = {
 /* Settings that take a number, with the values worth trying. The last two are closed lists (only these values are right);
  * the others are suggestions, and "Other value..." lets any number be typed. A label says what a value is only where the
  * file's own comment does; the one the shipped file has, or that is advised, says so. */
-static const OptionChoice FrameRates[] = { { "30", NULL }, { "45", NULL }, { "60", "60 - recommended" }, { "90", NULL }, { "120", NULL } };
+static const OptionChoice FrameRates[] = { { "30", NULL }, { "45", NULL }, { "60", "60 (Recommended)" }, { "90", "90 (Breaks Logic)" }, { "120", "120 (Breaks Logic)" } };
 static const OptionChoice SoftShadowSamples[] = { { "3", NULL }, { "5", NULL }, { "7", NULL }, { "9", NULL }, { "11", NULL }, { "13", NULL }, { "15", NULL } };
 
 /* Horizontal degrees. The values marked for 16:9 and 21:9 keep the height of the picture the game shows on a 4:3 screen (tan(half angle) grows with the width), so nothing is cut at the top and bottom:
  * The Suffering 67 -> 83 and 100, Ties That Bind third person 69 -> 85 and 102, Ties That Bind first person 79 -> 96 and 111 (21:9 taken as 2560 x 1080). 0 does this by itself. */
 static const OptionChoice FieldOfView[] = {
-    { "0", "0 - Default: the game's own, widened to your screen (recommended)" }, { "60", NULL }, { "67", "67 - The Suffering on a 4:3 screen" },
-    { "69", "69 - Ties That Bind, third person, on a 4:3 screen" }, { "75", NULL }, { "79", "79 - Ties That Bind, first person, on a 4:3 screen" },
-    { "83", "83 - The Suffering, ideal for 16:9" }, { "85", "85 - Ties That Bind, third person, ideal for 16:9" }, { "90", NULL },
-    { "96", "96 - Ties That Bind, first person, ideal for 16:9" }, { "100", "100 - The Suffering, ideal for 21:9" },
-    { "102", "102 - Ties That Bind, third person, ideal for 21:9" }, { "111", "111 - Ties That Bind, first person, ideal for 21:9" }, { "120", NULL },
+    { "0", "0 - Original Behavior (widened to your screen)" }, { "60", NULL }, { "67", "67 - PIH, 4:3" },
+    { "69", "69 - TTB, Third Person, 4:3" }, { "75", NULL }, { "79", "79 - TTB, First Person, 4:3" },
+    { "83", "83 - PIH, ideal for 16:9" }, { "85", "85 - TTB, Third Person, ideal for 16:9" }, { "90", NULL },
+    { "96", "96 - TTB, First Person, ideal for 16:9" }, { "100", "100 - PIH, ideal for 21:9" },
+    { "102", "102 - TTB, Third Person, ideal for 21:9" }, { "111", "111 - TTB, First Person, ideal for 21:9" }, { "120", NULL },
 };
-static const OptionChoice DocumentScale[] = { { "0", "0 - Default" }, { "0.6", NULL }, { "0.7", NULL }, { "0.84", "0.84 - what the console versions show (recommended)" }, { "1.0", NULL } };
-static const OptionChoice DocumentZoom[] = { { "1.0", "1.0 - Default" }, { "2.0", NULL }, { "3.0", "3.0 (recommended)" }, { "4.0", NULL }, { "6.0", NULL } };
-static const OptionChoice SoftShadowStrength[] = { { "0", "0 - off, the game's hard edge" }, { "1", NULL }, { "2", "2 - soft (recommended)" }, { "3", NULL }, { "4", "4 - very soft" } };
-static const OptionChoice ShadowDistance[] = { { "1.0", "1.0 - On" }, { "1.5", NULL }, { "2.0", "2.0 (recommended)" }, { "3.0", NULL }, { "4.0", NULL } };
-static const OptionChoice LodDistance[] = { { "0", "0 - always the full mesh" }, { "1.0", "1.0 - On" }, { "2.0", NULL }, { "3.0", NULL } };
-static const OptionChoice CullingDistance[] = { { "0", "0 - On" }, { "1.5", NULL }, { "2.0", "2.0 (recommended)" }, { "3.0", NULL }, { "4.0", NULL } };
-static const OptionChoice BloomIntensity[] = { { "0.0", "0.0 - none" }, { "0.25", NULL }, { "0.5", NULL }, { "0.75", NULL }, { "1.0", "1.0 - On" }, { "1.5", NULL }, { "2.0", NULL }, { "3.0", NULL }, { "4.0", NULL } };
+static const OptionChoice DocumentScale[] = { { "0", "Original Behavior" }, { "0.6", NULL }, { "0.7", NULL }, { "0.84", "0.84 - Console Value (Recommended)" }, { "1.0", NULL } };
+static const OptionChoice DocumentZoom[] = { { "1.0", "1.0 - Original Behavior" }, { "2.0", NULL }, { "3.0", "3.0 (Recommended)" }, { "4.0", NULL }, { "6.0", NULL } };
+static const OptionChoice SoftShadowStrength[] = { { "0", "0 - Original Behavior (Sharp Shadows)" }, { "1", NULL }, { "2", "2 - Soft (Recommended)" }, { "3", NULL }, { "4", "4 - Very soft" } };
+static const OptionChoice ShadowDistance[] = { { "1.0", "1.0 - Original Behavior" }, { "1.5", NULL }, { "2.0", "2.0 (Recommended)" }, { "3.0", NULL }, { "4.0", NULL } };
+static const OptionChoice LodDistance[] = { { "0", "0 - always the full mesh" }, { "1.0", "1.0 - Original Behavior" }, { "2.0", NULL }, { "3.0", NULL } };
+static const OptionChoice CullingDistance[] = { { "0", "0 - Original Behavior" }, { "1.5", NULL }, { "2.0", "2.0 (Recommended)" }, { "3.0", NULL }, { "4.0", NULL } };
+static const OptionChoice BloomIntensity[] = { { "0.0", "0.0 - none" }, { "0.25", NULL }, { "0.5", NULL }, { "0.75", NULL }, { "1.0", "1.0 - Default" }, { "1.5", NULL }, { "2.0", NULL }, { "3.0", NULL }, { "4.0", NULL } };
 static const OptionChoice Saturation[] = { { "0.0", "0.0 - grey" }, { "0.5", NULL }, { "0.75", NULL }, { "1.0", "1.0 - as the game has it" }, { "1.25", NULL }, { "1.5", NULL }, { "2.0", "2.0 - twice as vivid" } };
 static const OptionChoice Contrast[] = { { "0.8", NULL }, { "0.9", NULL }, { "1.0", "1.0 - as the game has it" }, { "1.1", NULL }, { "1.2", NULL }, { "1.3", NULL } };
-static const OptionChoice InterfaceScale[] = { { "1", "1 - On" }, { "1.25", NULL }, { "1.5", NULL }, { "2", NULL }, { "2.5", NULL }, { "3", NULL } };
-static const OptionChoice FontThickness[] = { { "1", NULL }, { "2", "2 (recommended)" }, { "3", NULL }, { "4", NULL } };
-static const OptionChoice DeadZone[] = { { "3000", NULL }, { "4500", NULL }, { "6000", "6000 (recommended)" }, { "8000", NULL }, { "10000", NULL }, { "12000", NULL } };
-static const OptionChoice LookSpeed[] = { { "1.0", NULL }, { "1.5", NULL }, { "2.0", "2.0 (recommended)" }, { "2.5", NULL }, { "3.0", NULL }, { "4.0", NULL } };
+static const OptionChoice InterfaceScale[] = { { "1", "1 - Default" }, { "1.25", NULL }, { "1.5", NULL }, { "2", NULL }, { "2.5", NULL }, { "3", NULL } };
+static const OptionChoice FontThickness[] = { { "1", NULL }, { "2", "2 (Recommended)" }, { "3", NULL }, { "4", NULL } };
+static const OptionChoice DeadZone[] = { { "3000", NULL }, { "4500", NULL }, { "6000", "6000 (Recommended)" }, { "8000", NULL }, { "10000", NULL }, { "12000", NULL } };
+static const OptionChoice LookSpeed[] = { { "1.0", NULL }, { "1.5", NULL }, { "2.0", "2.0 (Recommended)" }, { "2.5", NULL }, { "3.0", NULL }, { "4.0", NULL } };
 
 #define Entry(Key, Games, List) { Key, Games, List, Count(List) }
 enum { ForPIH = 1, ForTTB = 2, ForBoth = 3 };
@@ -143,7 +143,7 @@ static const struct { const char *Key; int Games; const OptionChoice *Choices; i
     Entry("iAmbientOcclusionResolution", ForBoth, OcclusionResolution),
     Entry("fVolumetricLightning", ForBoth, LightIntensity),
     Entry("fVolumetricLightningBeam", ForBoth, LightShare),
-    Entry("fVolumetricLightningGlow", ForBoth, LightShare),
+    Entry("fVolumetricLightningEmissive", ForBoth, LightShare),
     Entry("fBloomThreshold", ForPIH, BloomThreshold),
     Entry("iBloomLevels", ForPIH, BloomLevels),
     Entry("fSaturation", ForBoth, Saturation),
@@ -277,7 +277,7 @@ static void FindMsaa(void) {
         OptionChoice *List = MsaaChoices[Game];
         int Count = 0;
         List[Count].Value = "0";
-        List[Count++].Label = "0 - off";
+        List[Count++].Label = "Off";
         for (int Index = 0; Index < Found; Index++) {
             snprintf(MsaaValue[Index], sizeof MsaaValue[0], "%d", Offered[Index]);
             snprintf(MsaaLabel[Index], sizeof MsaaLabel[0], "%dx", Offered[Index]);
@@ -286,7 +286,7 @@ static void FindMsaa(void) {
         }
         if (Game == 1) {
             List[Count].Value = "game";
-            List[Count++].Label = "game - follows the game's own Anti-Aliasing option";
+            List[Count++].Label = "Follow the game's option (does nothing)";
         }
         MsaaCount[Game] = Count;
     }

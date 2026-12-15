@@ -11,7 +11,7 @@
 void RiotVolumeFogApply(void);
 
 /* 0.6.58a: a draw with point lights calls it with the vertex shader constants as the game set them (c0 to c3 are the clip matrix), the first register of each of Count point lights (position and
- * strength in it, the colour in the next one) so that the pass can draw their glow. A no-op unless [AdvancedVideo] fLightGlow is on. */
+ * strength in it, the colour in the next one) so that the pass can draw their glow. A no-op unless [AdvancedVideo] fVolumetricLightning is on. */
 void RiotVolumeFogNoteLights(const float (*Constants)[4], const int *Slots, int Count);
 
 #endif

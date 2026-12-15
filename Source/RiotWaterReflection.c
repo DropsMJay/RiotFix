@@ -241,17 +241,17 @@ int RiotWaterReflectionApply(void) {
     if (Mode < 1) { Mode = 0; return 0; }
     if (Mode > 4) Mode = 4;
     Strength = IniFloat("Water", "ReflectionStrength", 1.0f);
-    Reach = IniFloat("Water", "ReflectionReach", 10.0f);
+    Reach = IniFloat("Water", "ReflectionLength", 10.0f);
     Thickness = IniFloat("Water", "ReflectionThickness", 0.6f);
     BaseReflectance = IniFloat("Water", "ReflectionBase", 0.12f);
     EdgeFade = IniFloat("Water", "ReflectionEdgeFade", 20.0f);
-    Ripple = IniFloat("Water", "ReflectionRipple", 0.04f);
-    RippleSpeed = IniFloat("Water", "ReflectionRippleSpeed", 1.0f);
-    RiotLiveRegister("Water reflection", "Ripple of the planar reflection (editor units, 0 = still)", "Water", "fReflectionRipple", &Ripple, 0.0f, 0.3f, 0.04f);
-    RiotLiveRegister("Water reflection", "Ripple speed", "Water", "fReflectionRippleSpeed", &RippleSpeed, 0.0f, 4.0f, 1.0f);
+    Ripple = IniFloat("Water", "ReflectionDistortion", 0.04f);
+    RippleSpeed = IniFloat("Water", "ReflectionDistortionSpeed", 1.0f);
+    RiotLiveRegister("Water reflection", "Distortion of the planar reflection (editor units, 0 = still)", "Water", "fReflectionDistortion", &Ripple, 0.0f, 0.3f, 0.04f);
+    RiotLiveRegister("Water reflection", "Distortion speed", "Water", "fReflectionDistortionSpeed", &RippleSpeed, 0.0f, 4.0f, 1.0f);
     RiotLiveRegister("Water reflection", "Strength", "Water", "fReflectionStrength", &Strength, 0.0f, 4.0f, 1.0f);
     RiotLiveRegister("Water reflection", "Reflectance looking straight down (Fresnel F0)", "Water", "fReflectionBase", &BaseReflectance, 0.0f, 1.0f, 0.12f);
-    RiotLiveRegister("Water reflection", "Reach of the ray (editor units)", "Water", "fReflectionReach", &Reach, 0.5f, 32.0f, 10.0f);
+    RiotLiveRegister("Water reflection", "Length of the ray (editor units)", "Water", "fReflectionLength", &Reach, 0.5f, 32.0f, 10.0f);
     RiotLiveRegister("Water reflection", "Thickness of a surface (editor units)", "Water", "fReflectionThickness", &Thickness, 0.02f, 8.0f, 0.6f);
     RiotLiveRegister("Water reflection", "Fade at the screen's edge (larger = narrower)", "Water", "fReflectionEdgeFade", &EdgeFade, 1.0f, 200.0f, 20.0f);
     static const RiotDeviceHooks Hooks = { .BeforeReset = BeforeReset, .BeforePresent = BeforePresent };

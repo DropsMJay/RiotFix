@@ -10,7 +10,7 @@
 
 void RiotPixelLightApply(void);
 
-/* 0.6.61l: [AdvancedVideo] fFlashlightReach, how many times farther than the game's the flashlight reaches (1 = the game's). The flashlight's depth map takes it too. */
+/* 0.6.61l: [AdvancedVideo] fFlashlightLength, how many times farther than the game's the flashlight reaches (1 = the game's). The flashlight's depth map takes it too. */
 float RiotFlashlightReachScale(void);
 
 #endif

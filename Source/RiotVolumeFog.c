@@ -80,7 +80,7 @@ typedef struct { float P[3], Strength, Colour[3], Sx, Sy; } GlowLight;   /* P in
 static GlowLight GlowList[MostGlow];
 static unsigned GlowCount, GlowFrame, GlowNoted, GlowDrawn, GlowWindowDrawn, GlowLines;
 static float GlowIntensity, GlowRadius = 1.0f;
-static float BeamMultiplier = 1.0f, GlowMultiplier = 1.0f;   /* 0.6.61h: [AdvancedVideo] fVolumetricLightningBeam and fVolumetricLightningGlow: the beam's and the glow's share of VolumetricLightning, each 1 by default */
+static float BeamMultiplier = 1.0f, GlowMultiplier = 1.0f;   /* 0.6.61h: [AdvancedVideo] fVolumetricLightningBeam and fVolumetricLightningEmissive: the beam's and the glow's share of VolumetricLightning, each 1 by default */
 static const float GlowScale = 0.15f;
 static IDirect3DPixelShader9 *GlowShader;
 static int GlowGivenUp;
@@ -792,13 +792,13 @@ void RiotVolumeFogApply(void) {
     BeamMultiplier = IniFloat("AdvancedVideo", "VolumetricLightningBeam", 1.0f);   /* 0.6.61h */
     if (!(BeamMultiplier >= 0.0f)) BeamMultiplier = 0.0f;
     if (BeamMultiplier > 4.0f) BeamMultiplier = 4.0f;
-    GlowMultiplier = IniFloat("AdvancedVideo", "VolumetricLightningGlow", 1.0f);
+    GlowMultiplier = IniFloat("AdvancedVideo", "VolumetricLightningEmissive", 1.0f);
     if (!(GlowMultiplier >= 0.0f)) GlowMultiplier = 0.0f;
     if (GlowMultiplier > 4.0f) GlowMultiplier = 4.0f;
     if (GlowIntensity > 0.0f) {   /* 0.6.61a: live in the window; 0.6.61h: the intensity and the beam's and the glow's shares as well */
         RiotLiveRegister("Volumetric lightning", "Intensity (beam and glow)", "AdvancedVideo", "fVolumetricLightning", &BeamIntensity, 0.0f, 10.0f, 0.0f);
         RiotLiveRegister("Volumetric lightning", "Beam share (x intensity)", "AdvancedVideo", "fVolumetricLightningBeam", &BeamMultiplier, 0.0f, 4.0f, 1.0f);
-        RiotLiveRegister("Volumetric lightning", "Glow share (x intensity)", "AdvancedVideo", "fVolumetricLightningGlow", &GlowMultiplier, 0.0f, 4.0f, 1.0f);
+        RiotLiveRegister("Volumetric lightning", "Emissive share (x intensity)", "AdvancedVideo", "fVolumetricLightningEmissive", &GlowMultiplier, 0.0f, 4.0f, 1.0f);
         RiotLiveRegister("Volumetric lightning", "Glow radius", "AdvancedVideo", "fVolumetricLightningRadius", &GlowRadius, 0.1f, 10.0f, 1.0f);
     }
     if (GlowIntensity > 0.0f) Log("[glow] [AdvancedVideo] VolumetricLightning=%g, VolumetricLightningRadius=%g: the scene's point lights (P and G of the game's shaders) glow in the air, unshadowed, added to the beam's half-size picture; needs the vertex-shader light path (RiotPixelLight)", (double)GlowIntensity, (double)GlowRadius);
@@ -807,13 +807,13 @@ void RiotVolumeFogApply(void) {
     if (BeamIntensity > 0.0f) Log("[beam] [AdvancedVideo] VolumetricLightning=%g, colour %s: the flashlight's beam is drawn at half size, filtered and added to the scene before the interface; needs iFlashlightDynamicShadow=1 (its depth map), and works with [Fog] iVolumetric 0 too", (double)BeamIntensity, BeamColourSet ? "from the .ini" : "the flashlight's own (from the game)");
     if (Mode < 1) { static const RiotDeviceHooks BeamHooks = { .Created = Created, .BeforeReset = BeforeReset, .BeforePresent = BeforePresent }; RiotDeviceWatch(&BeamHooks); if (RiotDepthRequire() && RiotBloomScenePass(Pass)) Log("[volumefog] the pass is in place (no fog)"); else Log("[volumefog] NOT in place (the depth texture or the bloom's call could not be had)"); return; }
     Visibility = IniFloat("Fog", "VolumetricVisibility", 40.0f);
-    Falloff = IniFloat("Fog", "VolumetricFalloff", 0.2f);
-    Base = IniFloat("Fog", "VolumetricBase", 0.343f);
+    Falloff = IniFloat("Fog", "VolumetricFalloff", 0.05f);
+    Base = IniFloat("Fog", "VolumetricBase", 1.5f);
     if (!(Visibility >= 0.5f)) { Log("[volumefog] fVolumetricVisibility %g is under 0.5; 0.5 is used", (double)Visibility); Visibility = 0.5f; }
     if (!(Falloff >= 0.05f)) { Log("[volumefog] fVolumetricFalloff %g is under 0.05; 0.05 is used", (double)Falloff); Falloff = 0.05f; }
     RiotLiveRegister("Volumetric fog", "Visibility (editor units; smaller = thicker)", "Fog", "fVolumetricVisibility", &Visibility, 0.5f, 64.0f, 40.0f);   /* 0.6.62i: live; the pass reads all three at every frame */
-    RiotLiveRegister("Volumetric fog", "Falloff (height over which it thins; smaller = a layer on the floor)", "Fog", "fVolumetricFalloff", &Falloff, 0.05f, 16.0f, 0.2f);
-    RiotLiveRegister("Volumetric fog", "Base (under the eye, editor units)", "Fog", "fVolumetricBase", &Base, -4.0f, 12.0f, 0.343f);
+    RiotLiveRegister("Volumetric fog", "Falloff (height over which it thins; smaller = a layer on the floor)", "Fog", "fVolumetricFalloff", &Falloff, 0.05f, 16.0f, 0.05f);
+    RiotLiveRegister("Volumetric fog", "Base (under the eye, editor units)", "Fog", "fVolumetricBase", &Base, -4.0f, 12.0f, 1.5f);
     char Text[16];
     IniText("Fog", "VolumetricColour", "", Text, sizeof Text);
     if (Text[0]) { WantedColour = (DWORD)strtoul(Text, NULL, 16) & 0xFFFFFF; ColourSet = 1; }

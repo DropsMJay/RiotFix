@@ -45,7 +45,15 @@ static int KeyLength(const char *Text, int Length) {
 /* ";iWidenCulling=1": a setting that is switched off by a semicolon. It is not shown, and the comment above it
  * is its own, not the next setting's. */
 static int IsDisabledSetting(const IniLine *Line) {
-    return Line->Length > 1 && Line->Text[0] == ';' && KeyLength(Line->Text + 1, Line->Length - 1) > 0;
+    if (Line->Length > 1 && Line->Text[0] == ';' && KeyLength(Line->Text + 1, Line->Length - 1) > 0) return 1;
+    /* 0.6.62g: a text setting with no type letter (";FlashlightVolumetricFogColour=E0E8FF") is also one: a capital, letters and digits, then '=', straight after the semicolon.
+     * Before, it was taken for a comment and was glued to the description of the setting under it. */
+    if (Line->Length > 3 && Line->Text[0] == ';' && isupper((unsigned char)Line->Text[1])) {
+        int Index = 2;
+        while (Index < Line->Length && isalnum((unsigned char)Line->Text[Index])) Index++;
+        return Index < Line->Length && Line->Text[Index] == '=';
+    }
+    return 0;
 }
 
 static int IsComment(const IniLine *Line) { return Line->Length > 0 && Line->Text[0] == ';' && !IsDisabledSetting(Line); }

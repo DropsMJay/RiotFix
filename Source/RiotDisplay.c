@@ -570,20 +570,25 @@ static int AnchorOf(float Centre) {
 static int ForcedAnchor;   /* AnchorNone, or the anchor of a whole inventory cell being drawn (see CellFrameDraw) */
 /* Rows of inventory cells seen in the last frame: the copies the row draws while its cells slide (not through the
    cell's draw method) take the anchor of the row they are in. Only for quads that start in the first two thirds. */
-typedef struct { float Top, Bottom; int Anchor; } CellRow;
+typedef struct { float Top, Bottom, Right; int Anchor; } CellRow;   /* Right: where the row's last cell ends (0.6.67zb) */
 static CellRow CellRows[2][8]; static int CellRowCount[2], CellRowFrame;
-static void RememberCellRow(float Top, float Bottom, int Anchor) {
+static void RememberCellRow(float Top, float Bottom, float Right, int Anchor) {
     CellRow *Rows = CellRows[CellRowFrame]; int *Count = &CellRowCount[CellRowFrame];
-    for (int Index = 0; Index < *Count; Index++) if (fabsf(Rows[Index].Top - Top) < 1.0f && Rows[Index].Anchor == Anchor) return;
-    if (*Count < 8) Rows[(*Count)++] = (CellRow){ Top, Bottom, Anchor };
+    /* One row, one anchor: the leftmost one any of its cells asks for (0.6.67e: the fourth cell of a row starts past a third of the screen
+       and asked for "centre", while the three before it, in the same row, asked for "left"). */
+    for (int Index = 0; Index < *Count; Index++) if (fabsf(Rows[Index].Top - Top) < 1.0f) { if (Anchor < Rows[Index].Anchor) Rows[Index].Anchor = Anchor; if (Right > Rows[Index].Right) Rows[Index].Right = Right; return; }
+    if (*Count < 8) Rows[(*Count)++] = (CellRow){ Top, Bottom, Right, Anchor };
 }
+/* 0.6.67zb: a quad belongs to a row when it starts before the row's last cell ends, not only in the first two thirds of the screen: the log of 0.6.67za showed the fifth
+ * cell (x 1087 to 1327) with its right border at 1310 and its last digit at 1284, both past two thirds (1280), taking the "right" and "centre" anchors of their own
+ * left edge and landing at 1465 and 1203 of the 1920 pixels, away from the cell. */
 static int CellRowAnchor(float X, float Top, float Bottom) {
-    if (X >= ScreenWidth * 2.0f / 3.0f) return AnchorNone;
     const int Last = CellRowFrame ^ 1;
     for (int Frame = 0; Frame < 2; Frame++) {
         const int Which = Frame ? Last : CellRowFrame;
         for (int Index = 0; Index < CellRowCount[Which]; Index++) {
             const CellRow *Row = &CellRows[Which][Index];
+            if (X >= ScreenWidth * 2.0f / 3.0f && X >= Row->Right) continue;
             if (Top >= Row->Top - 8.0f && Bottom <= Row->Bottom + 8.0f) return Row->Anchor;
         }
     }
@@ -792,12 +797,21 @@ static float ThisCall IconAspect(void *Renderer) {
    icon and its depth clear follow the frame; the rectangle is put back afterwards. */
 typedef int (ThisCall *IconCellDrawFunctionType)(void *);
 static IconCellDrawFunctionType OriginalIconCellDraw;
+static volatile LONG IconCellLogLines;
 static int ThisCall IconCellDraw(void *Cell) {
     float *Rect = (float *)((char *)Cell + 0x38);
     const float Saved[4] = { Rect[0], Rect[1], Rect[2], Rect[3] };
     if (OriginalHudQuad && PlayLayout() && (MenuBox() || RiotInterfaceScale() != 1.0f)) {
         float X = Rect[0], Y = Rect[1], Width = Rect[2], Height = Rect[3];
-        const int Anchor = ForcedAnchor != AnchorNone ? ForcedAnchor : AnchorOf(X);   /* as its cell (see CellFrameDraw) */
+        /* As its cell (see CellFrameDraw). The icon is drawn outside the cell's draw method, so ForcedAnchor is usually
+           empty here; the row the cell sits in (the one its frame and its count take) comes before the left edge,
+           because the fourth cell of a row starts past a third of a 16:9 screen and its left edge alone says "centre"
+           while its frame stays at the left (0.6.67a: the icon of the fourth slot was drawn 240 pixels to the right). */
+        const int RowAnchor = ForcedAnchor != AnchorNone ? AnchorNone : CellRowAnchor(X, Y, Y + Height);
+        const int Anchor = ForcedAnchor != AnchorNone ? ForcedAnchor : RowAnchor != AnchorNone ? RowAnchor : AnchorOf(X);
+        if (LogHud && InterlockedIncrement(&IconCellLogLines) <= 80)
+            Log("[icon cell] %p %.1f,%.1f %.1fx%.1f: forced %d, row %d, left edge %d -> anchor %d", Cell, X, Y, Width, Height,
+                ForcedAnchor, RowAnchor, AnchorOf(X), Anchor);
         if (AspectDifference > 1.0f) {
             const float Right = ScreenWidth - X;
             Width /= AspectDifference;
@@ -823,8 +837,16 @@ static volatile LONG CellLogLines;
 static int ThisCall CellFrameDraw(void *Cell) {
     const int Previous = ForcedAnchor;
     const float *Rect = (const float *)((char *)Cell + 0x38);
-    if (Rect[2] > 0.0f && Rect[2] < 100000.0f) { ForcedAnchor = AnchorOf(Rect[0]); RememberCellRow(Rect[1], Rect[1] + Rect[3], ForcedAnchor); }
-    if (LogHud && InterlockedIncrement(&CellLogLines) <= 12)
+    if (Rect[2] > 0.0f && Rect[2] < 100000.0f) {
+        /* The cell takes the anchor of its row when the row is already known and is farther left than the cell's own left edge says (0.6.67e).
+           The log of 0.6.67d (LogHud) showed the fourth cell of the weapon row at x 832.8 of 1920 (0.43 of the screen): "centre", so the 3D icon
+           drawn inside this call moved 240 pixels (the widescreen box's HudOffset) to the right of its frame, which the row draws at the left. */
+        const int Own = AnchorOf(Rect[0]);
+        const int Row = CellRowAnchor(Rect[0], Rect[1], Rect[1] + Rect[3]);
+        ForcedAnchor = Row != AnchorNone && Row < Own ? Row : Own;
+        RememberCellRow(Rect[1], Rect[1] + Rect[3], Rect[0] + Rect[2], ForcedAnchor);
+    }
+    if (LogHud && InterlockedIncrement(&CellLogLines) <= 80)
         Log("[cell] %p %.1f,%.1f %.1fx%.1f -> anchor %d", Cell, Rect[0], Rect[1], Rect[2], Rect[3], ForcedAnchor);
     int Result = OriginalCellFrameDraw(Cell);
     ForcedAnchor = Previous;
@@ -1098,7 +1120,7 @@ static void ApplyCameraLog(void) {
 typedef struct { DWORD Start, End; } CodeRange;
 static CodeRange CodeRanges[16]; static int CodeRangeCount, RflScanned;
 static volatile LONG HudLogLines;
-#define MaximumHudLogLines 300
+#define MaximumHudLogLines 1000
 static DWORD SeenChains[1024]; static int SeenChainCount;
 
 static void AddCodeRanges(HMODULE Module) {

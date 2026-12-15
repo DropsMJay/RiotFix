@@ -2,11 +2,18 @@
 #ifndef RiotFlashlightShadowHeader
 #define RiotFlashlightShadowHeader
 
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Reads [Debug] ShadowMap and keeps the device. Call once the device exists. */
 void RiotFlashlightShadowStart(void *Device);
 
 /* 1 when [Debug] ShadowMap is on. */
 int RiotFlashlightShadowWanted(void);
+float RiotFlashlightShadowHalfAngle(void);   /* 0.6.67f: fFlashlightShadowAngle as it is now, in degrees */
 
 /* 1 while this module is drawing: the watchers of the device must not take what it sets for the game's. */
 int RiotFlashlightShadowBusy(void);
@@ -51,5 +58,44 @@ void RiotFlashlightShadowEndFrame(void *Device, unsigned Frame);
 
 /* Before the device is reset: gives back what lives in the default pool. */
 void RiotFlashlightShadowRelease(void);
+
+/* 0.6.67l: the window's page "Flashlight shadow" (RiotGuiBridge.cpp). The page calls Watch every frame it is on screen; only then are the draws the map is given counted by shape. List fills
+ * Out, nearest first (those with their origin behind the camera before the others), from the last frame that had draws, and says which frame that was. Fate: d drawn into the map, a admitted
+ * with its alpha, o another camera, b blended and left out, s left out by a skip. LeaveOut adds or removes a shape from the same table [Debug] ShadowMapSkipShapes fills (at once, no restart);
+ * FromIni reads that table from the file again; Line writes the line to put in RiotFix.ini to keep it. */
+typedef struct { int Class, LeftOut; unsigned Vertices, Primitives, Draws, Fate[5]; double Nearest; unsigned Behind; } RiotShadowShape;
+void RiotFlashlightShadowShapesWatch(void);
+void RiotFlashlightShadowShapeFreeze(int On);
+int RiotFlashlightShadowShapeList(RiotShadowShape *Out, int Room, unsigned *Frame);
+void RiotFlashlightShadowShapeLeaveOut(unsigned Vertices, unsigned Primitives, int Out);
+void RiotFlashlightShadowShapesFromIni(void);
+int RiotFlashlightShadowShapeLine(char *Out, size_t Size);
+
+/* 0.6.67m: where the light is seen from the camera of the last on-screen draw (Class 0 spot, 1 mask): in game units ahead of the camera, to its right and up, and the same for the cone's apex
+ * moved by the learned back-off (what the lookup uses); the light's depth w, its aim in degrees from the view's forward, the fall-off. */
+typedef struct { int Have, ApexMoved; unsigned Frame; double Along, Side, Up, MovedAlong, MovedSide, MovedUp, Distance, LightW, Angle, Falloff, UnitsPerMetre; } RiotShadowPose;
+int RiotFlashlightShadowPoseInfo(int Class, RiotShadowPose *Out);
+/* Solo: only the given shape is drawn into the map (On 0 = every shape again). */
+void RiotFlashlightShadowSolo(int On, int Class, unsigned Vertices, unsigned Primitives);
+int RiotFlashlightShadowSoloGet(int *Class, unsigned *Vertices, unsigned *Primitives);
+/* 0.6.67n: the lights behind the draws of the last frame the page saw (each told by its place in the camera's own axes) and solo for one of them. */
+typedef struct { int Class, Solo; double Along, Side, Up, Distance, Angle; unsigned Draws, Fate[5]; } RiotShadowLight;
+int RiotFlashlightShadowLightList(RiotShadowLight *Out, int Room);
+void RiotFlashlightShadowSoloLight(int On, int Class, double Along, double Side, double Up);
+double RiotFlashlightShadowUnitsPerMetre(void);
+/* The side in pixels of the map shown in the corner (128 to 1000). */
+void RiotFlashlightShadowNear(float Metres);
+float RiotFlashlightShadowNearGet(void);
+void RiotFlashlightShadowViewSize(int Pixels);
+int RiotFlashlightShadowViewSizeGet(void);
+/* Writes the page's table, the poses, the solo and the skip line to the log. */
+void RiotFlashlightShadowWriteLog(const char *Why);
+/* RiotPixelLight.c: what the mask of the cone shows (0 normal, 1 the shadow alone, 2 the shadow upside down); needs FlashlightWorldShadow=1, Available says whether it is on. */
+void RiotPixelLightMaskViewSet(int View);
+int RiotPixelLightMaskViewGet(int *Available);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

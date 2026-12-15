@@ -264,7 +264,7 @@ falloff, c[K+2] = colour and near plane, with K = 8 to 22 in steps of 2 dependin
 `dot(N, -dir) * c30.x + c30.y` and zero behind the near plane; Ties That Bind also takes `min(I, c30.z)`. A vertex shader that has this
 block means the object has a spot light.
 
-What RiotFix does (`Source/RiotPixelLight.c`, `[AdvancedVideo] iFlashlightPerPixel`): the vertex shader is rewritten at `CreateVertexShader` (the
+What RiotFix does (`Source/RiotPixelLight.c`, `[AdvancedVideo] iPerPixelLightning` (0.6.67b: it replaced `iFlashlightPerPixel`)): the vertex shader is rewritten at `CreateVertexShader` (the
 closing `mad` writes r11 instead of r2, and `mov oT1, v0` / `mov oT2, v3` send position and normal on); a ps_2_0 shader of our own
 (`Tools/Shaders/SpotLight.psh`, assembled offline by `Tools/AssemblePixelShader.py` because the engine's assembler crashes and no compiler is
 shipped) recomputes the formula per pixel and applies the fixed stages itself. A draw whose stages the shader cannot reproduce gets no

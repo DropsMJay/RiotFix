@@ -49,6 +49,9 @@ typedef struct {
     /* The call that draws an object whose [object + 0x10] has bit 0x200 (a thiscall with one stack argument, RET 4), and the
      * function it calls. Ties That Bind only: it reads [object + 0x68] with no test. */
     DWORD ObjectDrawCall, ObjectDraw;
+    /* The call that tests a ray against the triangles of one node of an object's model (FUN_0042B2F0 calls FUN_004283C0: eight
+     * stack arguments, RET 0x20, the result in EAX, -1 = no hit) and that function. Ties That Bind only. */
+    DWORD RayCall, RayFunction;
 } RenderingAddresses;
 
 static const RenderingAddresses Addresses[GameCount] = {
@@ -65,6 +68,7 @@ static const RenderingAddresses Addresses[GameCount] = {
         0x58FFE0, 0x445100, 0x44516A, 0x5C8BD0, 0x64,
         0x5BA40C, 0x4C0340, 0x4C02E0,
         0x4CE71D, {0x0F,0x84,0xBA,0x02,0x00,0x00},   /* jz LAB_004CE9DD */
+        0, 0,
         0, 0 },
     /* TTB's begin (0x49FDF0) takes three arguments (texture, viewport margin, flag) and makes a depth buffer of its own
      * only when the flag is not 0. Shadow textures are made with flags 0x480001 there too (FUN_004D9860 calls FUN_0044E460). */
@@ -81,7 +85,8 @@ static const RenderingAddresses Addresses[GameCount] = {
         0x5EAF48, 0x44B5F0, 0x44B6A0, 0, 0x68,              /* texture class: size function in slot 4; Direct3D texture at +0x68; its manager not read yet */
         0x62ABEC, 0x4CC5C0, 0x4CC560,
         0x4DBDD4, {0x0F,0x84,0x37,0x03,0x00,0x00},   /* jz LAB_004DC111: the third test of FUN_004DB8F0's loop, test [esi+8], 0x2000000 at 0x4DBDCD (read in Ghidra, 0.6.50a) */
-        0x4A5E9D, 0x496B80 },   /* FUN_004A5DB0's call of FUN_00496B80 (MOV ESI, ECX; MOV EDI, [ESI+0x68]; later MOV EDX, [EDI] at 0x496C1A) */
+        0x4A5E9D, 0x496B80,     /* FUN_004A5DB0's call of FUN_00496B80 (MOV ESI, ECX; MOV EDI, [ESI+0x68]; later MOV EDX, [EDI] at 0x496C1A) */
+        0x42B842, 0x4283C0 },   /* FUN_0042B2F0's call of FUN_004283C0 (eight pushes, EDI last = the object, EAX the node; ends in RET 0x20; CMP EAX, -1 after it) */
 };
 static const RenderingAddresses *A;
 
@@ -394,6 +399,55 @@ static void ApplyObjectDrawGuard(void) {
         RedirectCall(A->ObjectDrawCall, A->ObjectDraw, (DWORD)HookObjectDraw) ? "ok" : "FAILED (unexpected call site)");
 }
 
+/* A ray against the triangles of a model that has no triangle data. The crash logs of 0.6.67zb to 0.6.68a (SufferingTTB.exe+0x284A0,
+   a read at address 0, the same four times): FUN_0042B2F0 walks the nodes of the object's model and calls FUN_004283C0 for a
+   node that holds triangles; when the node's flag byte ([node + 0x34]) has bit 0 set, FUN_004283C0 takes the triangles from
+   FUN_0045B990, which returns [model + 0xD8] (0 when the model is not loaded), and uses it with no test. In the crash logs the
+   model is loaded (the byte at +0xE has 3 in its low two bits) and has the node tree of type 1 ([model + 0xD4] = 1), but
+   [model + 0xD8] is 0: the loader (0x48A0D0) stores it only when the file has the block (FUN_0047FC20 returns 0 when its two
+   counts are 0). The unpatched game does not get a node like that; the receivers change (iObjectsReceiveShadows) is the
+   suspect for why it does (the same switch off, no crash in the log of 0.6.68a).
+   0.6.68b hooked the whole ray function (FUN_0042B2F0) and was wrong twice: it passed no ECX (the function reads it) and it
+   answered "no hit" to every ray against such a model, about one a frame in the first seconds of a level, most of which the
+   game answers well (nodes without bit 0 do not use +0xD8). This one stands at the call of FUN_004283C0 (0x42B842: eight
+   pushes, RET 0x20, the result in EAX) and answers -1 only for a node with bit 0 set whose model has no data: the caller
+   (0x42B847: CMP EAX, -1; JZ) takes -1 as "this node was not hit" and goes on to the next one. ECX and EDX are passed on as
+   they come. Each skipped node is logged (the first ones, then every hundredth). */
+typedef DWORD (__fastcall *RayNodeFunctionType)(DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD);
+static RayNodeFunctionType OriginalRayNode;
+static int MeshlessNodes;
+static int ReadableMemory(DWORD Address, DWORD Size) {
+    MEMORY_BASIC_INFORMATION Info;
+    if (Address < 0x10000 || !VirtualQuery((void *)Address, &Info, sizeof Info) || Info.State != MEM_COMMIT ||
+        (Info.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return 0;
+    return (DWORD)((BYTE *)Info.BaseAddress + Info.RegionSize) >= Address + Size;
+}
+static DWORD __fastcall HookRayNode(DWORD Ecx, DWORD Edx, DWORD Object, DWORD Node, DWORD Argument3, DWORD Argument4,
+                                    DWORD Argument5, DWORD Argument6, DWORD Argument7, DWORD Argument8) {
+    if (ReadableMemory(Node, 0x36) && (((const BYTE *)Node)[0x34] & 1) && ReadableMemory(Object, 0x70)) {
+        DWORD Model = ((const DWORD *)Object)[0x68 / 4];
+        if (ReadableMemory(Model, 0xDC)) {
+            const DWORD *Words = (const DWORD *)Model;
+            if ((((const BYTE *)Model)[0xE] & 3) != 3 || Words[0xD8 / 4] == 0) {
+                if (++MeshlessNodes <= 10 || MeshlessNodes % 100 == 0) {
+                    char Class[MAX_PATH + 32]; AddressName(((const DWORD *)Object)[0], Class, sizeof Class);
+                    Log("Node with no triangle data skipped (#%d): object %08lx, class %s, model id [+0x64] %08lx, model %08lx, state %d, [model+0xD4] %08lx, [object+0xC] %08lx",
+                        MeshlessNodes, Object, Class, ((const DWORD *)Object)[0x64 / 4], Model, ((const BYTE *)Model)[0xE] & 3,
+                        Words[0xD4 / 4], ((const DWORD *)Object)[3]);
+                }
+                return 0xFFFFFFFF;
+            }
+        }
+    }
+    return OriginalRayNode(Ecx, Edx, Object, Node, Argument3, Argument4, Argument5, Argument6, Argument7, Argument8);
+}
+
+static void ApplyRayGuard(void) {
+    if (!A->RayCall) return;
+    OriginalRayNode = (RayNodeFunctionType)A->RayFunction;
+    Log("Nodes with no triangle data skipped in the rays: %s", RedirectCall(A->RayCall, A->RayFunction, (DWORD)HookRayNode) ? "ok" : "FAILED (unexpected call site)");
+}
+
 /* Who receives shadows. The game draws a caster's shadow again over each nearby object, but only over those whose
    [object + 8] has bit 0x2000000 (set when the level is read, from the instance or its template: lvl_ReadInstance,
    0x45A736); the others, characters among them, stay unshadowed. [AdvancedVideo] ObjectsReceiveShadows = 1 makes that jz never jump.
@@ -488,6 +542,7 @@ void RiotRenderingApply(void) {
     ApplyShadowCasters();
     ApplyShadowReceivers();
     ApplyObjectDrawGuard();
+    ApplyRayGuard();
     ApplyShadowAngle();
     ApplyLod();
     ApplyCullDistance();

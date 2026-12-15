@@ -88,6 +88,26 @@ static void WriteDump(PEXCEPTION_POINTERS Pointers) {
 
 const char *volatile RiotCrashStep;
 
+static int ReadableBytes(DWORD Address, DWORD Size) {
+    MEMORY_BASIC_INFORMATION Info;
+    if (Address < 0x10000 || !VirtualQuery((void *)Address, &Info, sizeof Info) || Info.State != MEM_COMMIT ||
+        (Info.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return 0;
+    return (DWORD)((BYTE *)Info.BaseAddress + Info.RegionSize) >= Address + Size;
+}
+
+/* One object: its class (the first dword, a vtable), the function at +100 of that vtable, and Bytes bytes. */
+static void LogObject(const char *Label, DWORD Object, DWORD Bytes) {
+    DWORD *Words = (DWORD *)Object; char ClassName[MAX_PATH + 32];
+    AddressName(Words[0], ClassName, sizeof ClassName);
+    Log("  object at %s (%08lx): class (first dword) %08lx  %s", Label, Object, Words[0], ClassName);
+    if (ReadableBytes(Words[0], 0x68)) {
+        char Slot[MAX_PATH + 32]; AddressName(((DWORD *)Words[0])[0x64 / 4], Slot, sizeof Slot);
+        Log("    vtable +100: %08lx  %s", ((DWORD *)Words[0])[0x64 / 4], Slot);
+    }
+    for (DWORD Row = 0; Row < Bytes / 16; Row++)
+        Log("    +%02lx: %08lx %08lx %08lx %08lx", Row * 16, Words[Row * 4], Words[Row * 4 + 1], Words[Row * 4 + 2], Words[Row * 4 + 3]);
+}
+
 static void LogException(PEXCEPTION_POINTERS Pointers, const char *Kind) {
     EXCEPTION_RECORD *Record = Pointers->ExceptionRecord; CONTEXT *Context = Pointers->ContextRecord;
     char Where[MAX_PATH + 32]; AddressName((DWORD)Record->ExceptionAddress, Where, sizeof Where);
@@ -107,21 +127,23 @@ static void LogException(PEXCEPTION_POINTERS Pointers, const char *Kind) {
         Log("  code: %s", Hex);
     }
     RiotDiagnosticsLogMemory("at the crash");
-    /* The objects the registers point to: the class (first dword, a vtable) and the first 0x80 bytes. */
+    /* The objects the registers point to: the class (first dword, a vtable) and the first 0x80 bytes (0x100 for ESI). */
     {
         const char *RegisterNames[2] = { "ESI", "EBX" };
         DWORD RegisterValues[2] = { Context->Esi, Context->Ebx };
         for (int Register = 0; Register < 2; Register++) {
             DWORD Object = RegisterValues[Register];
-            MEMORY_BASIC_INFORMATION ObjectInfo;
-            if (Object < 0x10000 || !VirtualQuery((void *)Object, &ObjectInfo, sizeof ObjectInfo) || ObjectInfo.State != MEM_COMMIT ||
-                (ObjectInfo.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
-                (DWORD)((BYTE *)ObjectInfo.BaseAddress + ObjectInfo.RegionSize) < Object + 0x80) continue;
-            DWORD *Words = (DWORD *)Object; char ClassName[MAX_PATH + 32];
-            AddressName(Words[0], ClassName, sizeof ClassName);
-            Log("  object at %s (%08lx): class (first dword) %08lx  %s", RegisterNames[Register], Object, Words[0], ClassName);
-            for (int Row = 0; Row < 8; Row++)
-                Log("    +%02x: %08lx %08lx %08lx %08lx", Row * 16, Words[Row * 4], Words[Row * 4 + 1], Words[Row * 4 + 2], Words[Row * 4 + 3]);
+            DWORD Bytes = Register == 0 ? 0x100 : 0x80;
+            if (!ReadableBytes(Object, Bytes)) { if (!ReadableBytes(Object, 0x80)) continue; Bytes = 0x80; }
+            LogObject(RegisterNames[Register], Object, Bytes);
+            /* Ties That Bind crash at SufferingTTB.exe+0x284A0: the object at ESI keeps its model at +0x68; FUN_0045B990 returns
+               [model + 0xD8], which was 0. The model's state (low 2 bits of the byte at +0xE: 3 = loaded), +0xBC, +0xD4 and +0xD8
+               and the function at +100 of its vtable are logged to tell an unloaded model from a model without that data. */
+            if (Register == 0) {
+                DWORD Model = ((DWORD *)Object)[0x68 / 4];
+                if (ReadableBytes(Model, 0x100)) LogObject("the model at ESI+0x68", Model, 0x100);
+                else Log("  the model at ESI+0x68 (%08lx): not readable", Model);
+            }
         }
     }
     Log("  stack (likely return addresses):");
