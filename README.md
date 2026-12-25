@@ -4,7 +4,7 @@ Runtime fixes and improvements for **The Suffering** (2004) and **The Suffering:
 
 RiotFix is a `dinput8.dll` proxy (or `.asi` plugin) that patches the game in memory at start-up. **No game file is changed.** Every patch checks the original bytes before touching anything, and anything that does not match is skipped and written to `RiotFix.log`. To undo everything, delete the files you copied.
 
-It comes with **RiotFix Launcher**, a small window that edits the settings, starts the game and checks whether the executable can use 4 GB of memory.
+It comes with **RiotFix Launcher**, a small window that edits the settings, starts the game and checks whether the executable can use 4 GB of memory, and, when built with Dear ImGui, a window of its own inside the game (Insert key) with live sliders.
 
 > Work in progress: feedback welcome, see [Testing](#testing). Features marked *experimental* have not been tried in play by many people yet.
 
@@ -22,7 +22,9 @@ Copy `RiotFixLauncher.exe` into the game folder as well, if you want the launche
 
 Use the `RiotFix.ini` of the game you have: the package carries `RiotFix.PIH.ini` (The Suffering) and `RiotFix.TTB.ini` (Ties That Bind), the recommended settings of each. Copy the one you need over `RiotFix.ini`. **An older `RiotFix.ini` is not read any more** (every setting now starts with a letter for its type, and the old names are gone): replace it with the new one.
 
-Every run writes `RiotFix.log` next to the plugin.
+The `Presets` folder has ready-made sets of graphics settings (`Default`, `FullHD`, `4K` for The Suffering; `TTB Default`, `TTB FullHD`, `TTB 4K` for Ties That Bind). Take the values you want from one of them: they are not read by themselves.
+
+Every run writes `RiotFix.log` next to the plugin, starting with a `[machine]` block (processor, memory, Windows, graphics card and driver).
 
 All options live in `RiotFix.ini`; each one is documented there. `0` / `1` turn a fix off / on.
 
@@ -38,7 +40,7 @@ way; `0` gives the game's own value back.
 
 `RiotFixLauncher.exe` sits in the game's folder and works for both games.
 
-- A tab for each section of `RiotFix.ini`, with the comment of each setting under the list. Switches are check boxes, and settings with a few values are drop-down lists: the refresh rates and anti-aliasing levels your screen and card offer, the sound devices Windows lists, the reverb environments, the controller layouts. Numbers come with suggested values (field of view, frame rate 30 / 45 / 60 / 90 / 120, dead zone...), and "Other value..." lets you type any number.
+- A tree of categories (Graphics with Shadows, Lighting, Ambient Occlusion, Bloom, Fog, Particles and more; General; Video; Interface; Audio; Controller; Modding), each page with its switch first and its settings in alphabetical order, with the comment of each setting under the list. Switches are check boxes, and settings with a few values are drop-down lists: the refresh rates and anti-aliasing levels your screen and card offer, the sound devices Windows lists, the reverb environments, the controller layouts. One **Shadow Type** list sets every shadow at once (Sharp, Smooth, Soft, PCSS, Rotated). Numbers come with suggested values (field of view, frame rate 30 / 45 / 60 / 90 / 120, dead zone...), and "Other value..." lets you type any number.
 - **Resolution and Windowed** (The Suffering): the game's own saved settings, from the list of sizes your screen offers.
 - **Colour** settings (the text outline) open the Windows colour picker.
 - **Memory:** it reads the *Large Address Aware* flag of the game's executable and says whether the game can use 2 GB or 4 GB. If the flag is off, it offers to turn it on, keeping a copy of the original as `<exe>.orig` first. On 32-bit Windows the flag only helps with the 3 GB boot option.
@@ -67,16 +69,32 @@ More in `Docs/Launcher.md`.
 - **`iDpiAware`:** Windows no longer scales the game window on scaled desktops.
 - **`iConventionalMessageLoop`, `iWaitInConfigurationDialog`, `iFixFrontBufferCopy`:** Windows no longer flags the game as "not responding", the configuration dialog no longer uses a whole core, and a screen copy that closed the game is skipped.
 
-### Graphics (`[AdvancedVideo]`)
+### Graphics (`[AdvancedVideo]`, `[Shader]`, `[Fog]`, `[Particles]`, `[Water]`)
+Each game's recommended ini (`RiotFix.PIH.ini`, `RiotFix.TTB.ini`) says which of these it turns on.
+
+**Image quality**
 - **Anti-aliasing (`sMSAA`):** the game's own Anti-Aliasing list does nothing. With 2 to 16 here the picture is really multisampled (the most your card offers up to that number).
-- **Sharper shadows (`iDynamicShadowsResolution`):** shadow texture size per character and side of the flashlight's depth map (original 256, up to 2048), with a matching depth buffer. **Soft shadows** (`fSoftShadows`, `iSoftShadowsSamples`), fade distance, who casts and who receives shadows (`iShadowCasters`, `iObjectsReceiveShadows`), minimum light angle. Both games.
+- **Anisotropic filtering (`iAnisotropicFiltering`):** 2 to 16 keeps floors and walls sharp at a slant.
+- **Bloom (`iBloom`):** 0 = off, 1 = the game's own bloom, 3 = *Enhanced*, a bloom of RiotFix's own (`fBloomIntensity`, `fBloomThreshold`, `iBloomLevels`, `iBloomMask`). Enhanced has been tried in The Suffering; Ties That Bind's recommended ini uses the game's own.
+- **Ties That Bind, the PlayStation 2 look (`iPostProcess`):** the opening newsreel's large blurred glow and yellow tint, and the game's own bloom everywhere. The game only builds the buffers for that when its post-process flag is on before its renderer is set up, which does not happen with `iLoadWaitMs=1`; with `iPostProcess=1` RiotFix turns the flag on at start-up, so loading stays fast.
+- **Ambient occlusion (`fAmbientOcclusion`):** corners and creases darken where nearby geometry would shade the ambient light (`fAmbientOcclusionRadius`, `fAmbientOcclusionBias`, `fAmbientOcclusionSmoothing`, `iAmbientOcclusionResolution`).
+- **Fog:** `iVolumetric` adds a depth fog of RiotFix's own (thicker low and far; `fVolumetricVisibility`, `fVolumetricFalloff`, `fVolumetricBase`), and `sType = radial` computes the game's fog on the distance to the camera instead of the depth, so things at the edge of the screen fog like those at the centre.
+- **Soft particles (`iSoftParticles`):** big sprites (smoke, steam, splashes) fade where the scene touches them instead of cutting a hard line.
+- **Water reflection (`[Water] iReflection`):** 4 = planar: the scene is drawn again mirrored about the water's plane, so it also shows what the camera does not look at. `sReflectionTextures` lists the textures that are water. Strength, distortion and limits are in the same section.
+- **`[Shader]`:** the picture in black and white, saturation and contrast (`iBlackAndWhite`, `iColourGrading`), `iConsoleRange` (the 16-235 range a console sends to a television) and `sShaderFile` for a shader of your own.
+- **Fresnel (`iFresnel`):** a rim light on characters that takes the character's own texture colour (`sFresnelPackages`, `fFresnelPower`, `fFresnelStrength`, `fFresnelLight`; single textures with `sFresnelTextures` and `sFresnelExcludeTextures`).
+
+**Shadows and the flashlight**
+- **Sharper shadows (`iDynamicShadowsResolution`):** shadow texture size per character and side of the flashlight's depth map (original 256, up to 2048), with a matching depth buffer. **Soft shadows** (`fSoftShadows`, `iSoftShadowsSamples`), `fShadowOpacity` (the game's shadows were fully black in dark places), fade distance, who casts and who receives shadows (`iShadowCasters`, `iObjectsReceiveShadows`), minimum light angle. Both games.
 - **The flashlight per pixel (`iPerPixelLightning`):** the pool of light is round instead of a diamond on coarse floors. The same switch, in The Suffering, lights the scene's other lights per pixel.
-- **The flashlight's shadow (`iFlashlightDynamicShadow`):** characters cast a shadow in its light, with a soft edge (`iFlashlightShadowFilter`, `fFlashlightShadowSpread`). In Ties That Bind the shadow also falls on the world (`iFlashlightWorldShadow`): ground, walls, and the fence as a caster.
-- **The Suffering:** `iFlashlightCone` makes the cone close or open near a wall; `fCullingRenderDistance` raises the object draw distance.
-- **Level of detail (`fLODRenderDistance`):** characters and objects keep their full mesh at longer distances.
-- **Fog (`sType` in `[Fog]`):** `radial` fog is computed on the distance to the camera instead of the depth, so things at the edge of the screen fog like those at the centre.
-- **`[Shader]`:** the picture in black and white, saturation and contrast (`iBlackAndWhite`, `iColourGrading`).
+- **The flashlight's shadow (`iFlashlightDynamicShadow`):** characters cast a shadow in its light. In Ties That Bind the shadow also falls on the world (`iFlashlightWorldShadow`): ground, walls, and the fence as a caster. The edge is chosen with `iFlashlightShadowFilter`: 0 staircase, 1 smooth, 2 soft (4x4 block), 3 **PCSS** (softer the farther the shadow is from what casts it), 4 **Rotated** (a fine grain instead of steps). `iFlashlightShadowCascade=1` adds a second, finer depth map for what is close to the light (off by default: it costs a second pair of maps). Walls with a painted sign or a blood decal keep their depth map whole (`[Debug] ShadowMapAlphaCut`, on).
+- **Volumetric lightning (`fVolumetricLightning`):** the flashlight's beam through the air, cut by objects, and the glow of lamps and fires.
+- **The Suffering:** `iFlashlightCone` makes the cone close or open near a wall; `fFlashlightLength` and `fFlashlightRadius` change how far and how strongly the flashlight reaches.
 - **The Suffering:** large shadows no longer fill the small texture cache, which made the game crash.
+
+**Distance**
+- **Draw distance (`fCullingRenderDistance`):** objects and their props are drawn from farther away, including the props of a cell seen through a barred door. `fCullingWindowWidth` stops scenery at the left and right edges of a widescreen picture from appearing only when the camera turns.
+- **Level of detail (`fLODRenderDistance`):** characters and objects keep their full mesh at longer distances.
 
 ### Interface (`[Interface]`) and mouse (`[Mouse]`)
 - **`fInterfaceScale`:** one size for the HUD, its text and the mouse cursor (1 = the game's, up to 3).
@@ -119,20 +137,24 @@ slot 40 of the sound system) and counting what it answered.
 
 ### Stability and system (`[General]`)
 - **`iSkipDirectPlayCheck`:** the game starts on Windows 8 and later without the "DirectX is not installed" prompt.
-- **`iMaxFrameRate`:** caps the frame rate (60 by default). Both games misbehave above 60: the physics and some animations follow the frame time with no cap of their own.
+- **`iMaxFrameRate`** (`[Video]`): caps the frame rate (60 by default). Both games misbehave above 60: the physics and some animations follow the frame time with no cap of their own.
 - **`iFixLoadingDeadlock`:** level loads could hang on multi-core processors.
+- **`iLoadWaitMs`** (Ties That Bind): the game sleeps 200 ms after each resource it already has, which froze the start of a level for about 5 seconds; 1 by default, 0 gives the game's 200 ms back.
+- **Direct3D Reset:** the first frame after a Direct3D Reset no longer crashes: the flashlight shadow's resources are made again first.
 - **`iFixDiskSpace`:** with a lot of free disk space the game misread the value and could refuse to save.
 - **`iSkipRegistryFlush`, `iSkipFrameDebugOutput`:** skip forced registry flushes and an empty debug message sent every frame.
 - **`iSkipIntro`:** skips the start-up logo movie.
-- **Ties That Bind:** an object that reached the draw with no model crashed the game (seen with blood on a cabinet); it is skipped now.
+- **Ties That Bind:** an object that reached the draw with no model crashed the game (seen with blood on a cabinet); it is skipped now. The same guard (`iMaterialGuard`) covers the crash when an enemy grabs the character and the button sequence starts (an empty entry in a model's material table): the draw of that model is skipped for that frame. Tried in play against a grab: no crash; the cause is not proven.
 
 ### Modding (`[Modding]`)
 - **Bigger resource caches:** the budget of each cache (models, textures, animations, sounds, strings, lighting...) can be raised, so the game unloads and reloads resources less often.
-- **Mod loader (`iModLoader`):** textures (`.dds`, first game) and model chunks (`.bin`, The Suffering) found in the `mods` folder next to the game's .exe replace the game's own as they load; no game file is changed. `Docs/Models.md` and `Docs/Textures.md` describe the formats.
+- **Mod loader (`iModLoader`):** textures (`.dds`, first game) and model chunks (`.bin`, both games) found in the `mods` folder next to the game's .exe replace the game's own as they load; no game file is changed. Ids differ between the two games: keep each game's files in its own folder. `iLogLoadedFiles` and `[Debug] iDumpChunks` list and dump what the game reads. `Docs/Models.md` and `Docs/Textures.md` describe the formats.
 
 ### Diagnostics (`[Debug]`)
 - **Crash log:** crashes are logged with location, registers, stack and process memory, and `RiotFix.dmp` is written.
-- Optional logs for testing (sounds, cameras, HUD, mouse, controller actions, files, memory use...).
+- **Hang watch (`iHangSeconds`, 3 s):** when no frame is presented, the log gets `[hang]` lines for every thread (where it stands, what it waits for) and `[loader]` lines for a long wait in the resource loader.
+- **RiotFix window (`iGuiWindow`, Insert key):** live sliders for the numbers used every frame (shadow, ambient occlusion, soft particles, glow, Fresnel...), the frame time and the saved size. It needs a build made with Dear ImGui (`Docs/ImGui.md`).
+- Optional logs and measurements for testing (sounds, cameras, HUD, mouse, controller actions, files, memory use, render targets, draws...).
 
 ## Testing
 
@@ -148,10 +170,12 @@ Known open items:
 - `fFPFOV` is not available in The Suffering: the game uses one angle for both cameras (use `fTPFOV`).
 - The launcher's Resolution and Windowed are for The Suffering only.
 - The 4 GB flag of Ties That Bind's executable has not been tried in play for long.
+- Ties That Bind: with `iShadowBias=400` the flashlight's shadow can show painted graffiti as dark strokes on the wall (it does not at 4096). Seen in two screenshots; not solved yet. `[Debug] sShadowMapSkipShapes` or a higher bias is the way round it.
+- Ties That Bind: `iBloom=3` has not been compared with the game's own bloom there.
 
 ## Building
 
-Requires MinGW-w64 (i686). Run `Build.sh` (or `Build.bat` on Windows); the output is `Build/dinput8.dll` and `Build/RiotFix.asi` (the same file) and `Build/RiotFixLauncher.exe` (the launcher, from the `Launcher` folder: `Docs/Launcher.md`). The code is C only.
+Requires MinGW-w64 (i686). Run `Build.sh` (or `Build.bat` on Windows); the output is `Build/dinput8.dll` and `Build/RiotFix.asi` (the same file) and `Build/RiotFixLauncher.exe` (the launcher, from the `Launcher` folder: `Docs/Launcher.md`). The code is C only (plus one C++ file for Dear ImGui, which is optional: `Vendor/imgui`, `Docs/ImGui.md`).
 
 `RiotFix.ini` is the only place options are explained. `RiotFix.PIH.ini` and `RiotFix.TTB.ini` carry each game's recommended values.
 
