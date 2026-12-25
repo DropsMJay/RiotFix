@@ -38,49 +38,61 @@ One row per setting of `RiotFix.ini` (128: the 127 of `RiotFix.ini` and `iFlashl
 
 | Setting | Name | Editor | Default | Games | What it does (first sentence of its comment) |
 |---|---|---|---|---|---|
-| `sMSAA Antialiasing (MSAA)` |  | list | `0` | both | Multisample anti-aliasing. |
+| `sMSAA _Antialiasing (MSAA)` |  | list | `0` | both | Multisample anti-aliasing. |
 | `iAnisotropicFiltering Anisotropic Filtering` | Anisotropic Filtering | list | `16` | Suffering only | Anisotropic filtering of the textures that have mip levels (0 = the game's own, 2 to 16 = the degree). |
 | `iAnisotropicGenerateMips Mip Levels For Textures` | Mip Levels For Textures | check box | `1` | Suffering only | A texture the game makes with one level gets its mip levels made on the processor the first time it is used (needs anisotropic filtering). |
-| `iFlashlightDynamicShadow Flashlight Cast Dynamic Shadows` |  | check box | `1` | both | The flashlight's shadow (The Suffering only, needs [AdvancedVideo] iPerPixelLightning=1): |
+| `iFlashlightDynamicShadow _Flashlight Cast Dynamic Shadows` |  | check box | `1` | both | The flashlight's shadow (The Suffering only, needs [AdvancedVideo] iPerPixelLightning=1): |
 | `iFlashlightWorldShadow Flashlight Shadow on the World` |  | check box | `1` | TTB only (not yet in the main RiotFix.ini) | The flashlight's shadow on the world (ground, walls, fence; |
-| `iShadowBias` |  | box (whole number) | `100` | both | The distance, in game units (4096 to the metre), a surface may lie behind the map's depth and still count as lit. |
+| `iShadowBias` |  | box (whole number) | `400` | both | The distance, in game units (4096 to the metre), a surface may lie behind the map's depth and still count as lit. |
 | `iShadowSlope` |  | box (whole number) | `100` | both | Slope term of the bias, in percent of a map texel per unit of surface slope (0.6.45b): |
 | `fShadowGrazing` |  | box (number) | `0.2` | both | The smallest cosine, between the flashlight's axis and a surface's normal, that the slope term of the shadow threshold uses (0.01 to 0.5). Under it the term stops growing, so a surface seen at a very shallow angle shades itself in blocks. Lower = the term keeps growing on shallower surfaces. Live in the window.
 | `fFlashlightShadowAngle` |  | box (number) | `40` | The Suffering | The half angle, in degrees, the flashlight's depth map covers (15 to 80). A narrower angle puts the same texels on a smaller area, so shadows are sharper, but light outside the angle has no shadow. Live in the window.
-| `iFlashlightShadowFilter` |  | list | `2` | both | The edge of the flashlight's shadow (needs iFlashlightDynamicShadow=1): |
-| `fFlashlightShadowSpread` |  | box (number) | `2.0` | TTB only | How far apart the 16 taps of the soft filter (iFlashlightShadowFilter=2) sit, in texels of the depth map (1.0 to 8.0). |
+| `iFlashlightShadowFilter Shadow Type` |  | list | `1` | both | The edge of the flashlight's shadow (needs iFlashlightDynamicShadow=1): |
+| `fFlashlightShadowSpread` |  | box (number) | `2.0` | TTB only | How far apart the 16 taps of the soft filter (iFlashlightShadowFilter=2) sit, or the radius of the rotated disc (iFlashlightShadowFilter=4), in texels of the depth map (1.0 to 8.0). |
+| `iFlashlightShadowCascade Flashlight Near Shadow Map` |  | check box | `0` | both | A second, finer depth map for the middle of the beam (needs iFlashlightDynamicShadow=1 and Shadow Type 1, 2 or 4). Costs a second map and every occluder drawn twice. |
+| `fFlashlightShadowNearAngle` |  | box (number) | `15.0` | both | The half angle, in degrees, the near map covers (5 to 80). The narrower, the finer the near map, and the smaller the part of the picture that has it. Live in the window. |
+| `fFlashlightShadowNearLimit` |  | box (number) | `0.92` | both | Up to this share of the near map's width the near map is read (0.5 to 1); the rest is a margin for the filter's taps. Live in the window. |
 | `fFlashlightLength Flashlight Length` |  | box (number) | `1.0` | The Suffering | How many times farther than the game's the flashlight reaches, 0.1 to 8 (1 = the game's). Needs iPerPixelLightning=1. Live in the window. |
 | `fFlashlightRadius Flashlight Radius` |  | box (number) | `1.0` | The Suffering | The flashlight's strength, 0 to 16 (1 = the game's). The light fades with the square of the distance from its axis, so a stronger light lights a wider circle. Needs iPerPixelLightning=1. Live in the window. |
 | `iFlashlightCone` |  | check box | `0` | Suffering only | 1 = (needs iPerPixelLightning=1 and iFlashlightDynamicShadow=1) the flashlight's cone changes when a wall is near it. |
 | `fFlashlightConeNear` |  | box (number) | `0.05` | Suffering only | 1 = (needs iPerPixelLightning=1 and iFlashlightDynamicShadow=1) the flashlight's cone changes when a wall is near it. |
 | `fFlashlightConeFar` |  | box (number) | `0.30` | Suffering only | 1 = (needs iPerPixelLightning=1 and iFlashlightDynamicShadow=1) the flashlight's cone changes when a wall is near it. |
 | `fFlashlightConeNearWidth` |  | box (number) | `1.5` | Suffering only | 1 = (needs iPerPixelLightning=1 and iFlashlightDynamicShadow=1) the flashlight's cone changes when a wall is near it. |
-| `iPerPixelLightning Full Per Pixel Lighting` |  | check box | `0` | both | One switch for the pixel path (0.6.67b, it replaces iFlashlightPerPixel): 1 = the flashlight is drawn per pixel instead of per vertex (the flashlight's shadow, length and radius need it) and, in The Suffering, the lights too. 0 = the game's own. |
+| `iPerPixelLightning _Full Per Pixel Lighting` |  | check box | `0` | both | One switch for the pixel path (0.6.67b, it replaces iFlashlightPerPixel): 1 = the flashlight is drawn per pixel instead of per vertex (the flashlight's shadow, length and radius need it) and, in The Suffering, the lights too. 0 = the game's own. |
 | `iDynamicShadowsResolution Dynamic Shadows Resolution` |  | list | `2048` | both | Shadow texture size per character and side of the flashlight's depth map (0.6.67b, it replaces iFlashlightShadowSize): original 256; 128 to 2048, a power of 2. |
 | `fSoftShadows Soft Shadows Strength` |  | box (number) | `2` | both | Soft shadows: blurs each shadow texture when the game has finished drawing it, so that the edge of a shadow is a gradient instead of a hard step. |
+| `fShadowOpacity Shadow Opacity` |  | box (number) | `0.5` | Suffering only | How dark the game's shadows are: 1 = as the game draws them, lower = lighter, 0 = no shadow. The game's shadow subtracts a fixed amount from the scene, so in dark places it goes fully black; this scales what is subtracted. |
 | `iSoftShadowsSamples` |  | box (whole number) | `15` | both | Samples per direction, odd, 3 to 15. |
 | `iObjectsReceiveShadows Shadows React to Environment` |  | check box | `1` | both | Who receives shadows: |
 | `fShadowRenderDistance Shadow Distance Multiplier` |  | box (number) | `2.0` | both | Multiplies the distance at which shadows fade out (original 1.0). |
 | `iShadowCasters Shadow Casters` |  | list | `3` | both | Who casts shadows: 0 = menu option; |
 | `fShadowsMinAngle` |  | box (number) | `45` | both | Minimum shadow light angle in degrees. |
 | `fLODRenderDistance LOD Render Distance` |  | box (number) | `0` | both | Multiplies the distance at which characters and objects switch to the simpler mesh. |
-| `fCullingRenderDistance Culling Render Distance` |  | box (number) | `2.0` | Suffering only | First game only: multiplies the object draw distance (0 = leave unchanged). |
-| `iRenderAllPortals Render All Portals` |  | check box | `0` | both | 1 = every portal is kept open, so the engine's zone culling never hides what lies beyond one. |
-| `iBloom Bloom` |  | list | `1` | Suffering only | The game's bloom: 0 off, 1 the game's own, 3 Enhanced (2 was removed in 0.6.58c), a bloom of our own (The Suffering only). |
+| `fCullingRenderDistance Culling Render Distance` |  | box (number) | `3.0` | Suffering only | First game only: multiplies the object draw distance (0 = leave unchanged). |
+| `fCullingWindowWidth Culling Window Width` |  | box (number) | `0` | Suffering only | First game only: how many times wider than 4:3 the engine's culling window is taken to be, so the scenery at the left and right edges of a widescreen picture is drawn (0 = automatic, 1 = off). |
+| `iBloom _Bloom` |  | list | `1` | Suffering only | The game's bloom: 0 off, 1 the game's own, 3 Enhanced (2 was removed in 0.6.58c), a bloom of our own (The Suffering only). |
 | `fBloomIntensity` |  | box (number) | `1.0` | Suffering only | How strong the bloom is: 0.0 to 1.0 in modes 1 and 2 (the game's own is 1.0), 0.0 to 4.0 in mode 3. |
 | `fBloomThreshold` |  | box (number) | `0.25` | Suffering only | Mode 3 only: how bright a colour must be before it blooms, 0.0 to 0.75. |
 | `iBloomLevels` |  | list | `3` | Suffering only | Mode 3 only: how many blurs, 1 to 4, each twice as wide as the one before. |
 | `sType` |  | list | `planar` | both | **[Fog] in the file, shown on the Advanced Video tab.** Type: where the fog is measured from. (Only when its line is not switched off with a semicolon in `RiotFix.ini`.) |
-| `iVolumetric Volumetric Fog` |  | list | `0` | Suffering only | **[Fog] in the file, shown on the Advanced Video tab.** A fog of our own, worked out per pixel from the scene's depth, thicker low and far, on top of the game's (0 off, 1 on, 2 shows only the fog, to tune it). Needs a card that makes INTZ and no anti-aliasing. |
-| `fVolumetricLightning Volumetric Lightning` |  | box (number) | `0.0` | both | The light in the air, one switch for the flashlight's beam and the glow of the scene's other lights (0 = off, 1.0 is a start, up to 50). Needs a card that makes INTZ and no anti-aliasing. |
+| `iVolumetric _Volumetric Fog` |  | list | `0` | Suffering only | **[Fog] in the file, shown on the Advanced Video tab.** A fog of our own, worked out per pixel from the scene's depth, thicker low and far, on top of the game's (0 off, 1 on, 2 shows only the fog, to tune it). Needs a card that makes INTZ and no anti-aliasing. |
+| `fVolumetricLightning _Volumetric Lightning` |  | box (number) | `0.0` | both | The light in the air, one switch for the flashlight's beam and the glow of the scene's other lights (0 = off, 1.0 is a start, up to 50). Needs a card that makes INTZ and no anti-aliasing. |
 | `fVolumetricLightningRadius` |  | box (number) | `1.0` | both | How far the glow of the other lights spreads, 0.1 to 10 (was fLightGlowRadius). |
 | `fVolumetricLightningBeam` |  | list | `1.0` | both | The flashlight beam's share of Volumetric Lightning, 0 to 4 (0 = no beam). |
 | `fVolumetricLightningEmissive` |  | list | `1.0` | both | The glow of the other lights' share of Volumetric Lightning, 0 to 4 (0 = no glow). |
-| `fAmbientOcclusion Ambient Occlusion` |  | box (number) | `0.0` | both | Darkens the corners and creases of the scene where nearby geometry shades the ambient light (0 = off, 1.0 is a start, up to 3). Needs the INTZ depth texture. |
+| `fAmbientOcclusion _Ambient Occlusion` |  | box (number) | `0.0` | both | Darkens the corners and creases of the scene where nearby geometry shades the ambient light (0 = off, 1.0 is a start, up to 3). Needs the INTZ depth texture. |
 | `fAmbientOcclusionRadius` |  | box (number) | `0.5` | both | How far from a point the geometry still shades it, in metres, 0.1 to 5. |
 | `fAmbientOcclusionBias` |  | box (number) | `0.15` | both | The angle (its sine) above a surface at which a neighbour starts to shade a point, 0 to 0.5: bigger = cleaner flat surfaces, shallow creases fade. |
 | `fAmbientOcclusionSmoothing` |  | list | `2` | both | How many times the filter that smooths the occlusion runs (1 to 4). It does not blur across edges. More runs remove the hatching of the occlusion; tight creases get a little softer. |
 | `iAmbientOcclusionResolution` |  | list | `2` | both | The size the occlusion is worked out at: 1 full size, 2 half (the start), 4 quarter. Full size is the finest and costs four times the half size's work. |
+| `iFresnel _Fresnel` |  | check box | `0` | Suffering only | 1 = the draws of the packages listed in sFresnelPackages are drawn once more. |
+| `sFresnelPackages` |  | box (text) | `10` | Suffering only | The packages whose draws get the rim light. |
+| `sFresnelTextures` |  | box (text) | `` | Suffering only | Textures (package_resource, separated by commas) that get the rim light whatever their package. |
+| `sFresnelExcludeTextures` |  | box (text) | `` | Suffering only | Textures that never get the rim light, even inside a listed package. |
+| `fFresnelPower` |  | box (number) | `16.000` | Suffering only | How thin the rim is (0.5 to 16). |
+| `fFresnelStrength` |  | box (number) | `0.213` | Suffering only | How bright the rim is (0 to 8). |
+| `fFresnelLight` |  | box (number) | `1.000` | Suffering only | How much the light on the character decides the rim (0 = added as it is, 1 = multiplied by the lit picture). |
+| `fFresnelLightGain` |  | box (number) | `4.000` | Suffering only | Strength multiplier of the lit rim, which is dimmer than the added one. |
 
 ## [Shader]
 
@@ -98,14 +110,14 @@ One row per setting of `RiotFix.ini` (128: the 127 of `RiotFix.ini` and `iFlashl
 
 | Setting | Name | Editor | Default | Games | What it does (first sentence of its comment) |
 |---|---|---|---|---|---|
-| `iReflection Water Reflections` | Water Reflections | list | `4` | Suffering only | Reflections on the water's surface: 0 = off, 1 = screen space, 4 = planar (the scene drawn again, mirrored). |
+| `iReflection _Water Reflections` | _Water Reflections | list | `4` | Suffering only | Reflections on the water's surface: 0 = off, 1 = screen space, 4 = planar (the scene drawn again, mirrored). |
 | `fReflectionStrength` |  | box (number) | `1.667` | Suffering only | How strong the reflection is (1 = as drawn). |
 | `fReflectionBase` |  | box (number) | `0.368` | Suffering only | How much of the light a surface seen straight from above reflects (Fresnel F0). |
 | `fReflectionDistortion` |  | box (number) | `0.04` | Suffering only | Planar mode: how far four slow waves move the point the water reads the mirror at (0 = still). |
 | `fReflectionDistortionSpeed` |  | box (number) | `1` | Suffering only | How fast the ripple moves (1 = normal). |
 | `fReflectionMaxObjectY` |  | box (number) | `1000` | Suffering only | A flat draw whose y in its own object is farther than this from 0 is not water and gets no reflection (0 = no limit). |
 | `fReflectionMinSide` |  | box (number) | `8192` | Suffering only | The short side a flat blended draw must have to be water (a decal such as blood is smaller; 0 = any size). |
-| `iReflectionSquareTexture Water Square Textures Only` | Water Square Textures Only | checkbox | `0` | Ties That Bind | Only a flat blended draw with a square texture is water (a street decal of 128x64 is not). |
+| `sReflectionTextures Water Textures` |  | box (text) | `` | both | The textures that ARE water, as in SurrealEd (package_resource, separated by commas). When the list has entries only these get a reflection. |
 
 ## [Interface]
 
@@ -222,4 +234,4 @@ Shown on the Advanced Video tab.
 
 | Setting | Name | Editor | Default | Games | What it does (first sentence of its comment) |
 |---|---|---|---|---|---|
-| `iSoftParticles Soft Particles` |  | list | `0` | Suffering only | The game's big sprites (smoke, steam, splashes) fade where the scene touches them, so the hard line where a cloud cuts into a wall or the floor goes (0 off, 1 on, 2 test view). |
+| `iSoftParticles _Soft Particles` |  | list | `0` | Suffering only | The game's big sprites (smoke, steam, splashes) fade where the scene touches them, so the hard line where a cloud cuts into a wall or the floor goes (0 off, 1 on, 2 test view). |

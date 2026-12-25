@@ -59,6 +59,7 @@
 #include "RiotAudio.h"
 #include "RiotTexture.h"
 #include "RiotModel.h"
+#include "RiotMaterialGuard.h"
 #include "RiotButtons.h"
 #include "RiotAimAssist.h"
 #include "RiotFog.h"
@@ -68,6 +69,8 @@
 #include "RiotVolumeFog.h"
 #include "RiotSoftParticles.h"
 #include "RiotAnisotropic.h"
+#include "RiotTargetLog.h"
+#include "RiotPostTargets.h"
 #include "RiotAntiAlias.h"
 #include "RiotVertexShader.h"
 #include "RiotLightTrace.h"
@@ -76,6 +79,7 @@
 #include "RiotSdl.h"
 #include "RiotGui.h"
 #include "RiotHitch.h"
+#include "RiotHang.h"
 #include "RiotLightWire.h"
 #include <stdio.h>
 #include <string.h>
@@ -169,6 +173,9 @@ static void Start(HINSTANCE Instance) {
         RiotDrawCensusApply();
         RiotVolumeFogApply();      /* the depth fog: asks for the INTZ depth and for a pass at the bloom's call */     /* a measurement only: how the game's draws are made, in groups */
         RiotSoftParticlesApply();   /* soft particles: the big sprites fade where the scene touches them */
+        RiotHangApply();           /* 0.6.70af: a watchdog: when no frame is presented for [Debug] iHangSeconds, where every thread is stopped */
+        RiotTargetLogApply();      /* 0.6.78c: [Debug] iLogRenderTargets, a [target] line for every render target the device is asked for */
+        RiotPostTargetsApply();    /* 0.6.78d: [Debug] iLogPostTargets / iForcePostTargets (Ties That Bind): the two full-screen targets of the end of the frame */
         RiotHitchApply();          /* 0.6.61k: [Debug] iLogHitches, a log line for every long frame and what it was spent on */
         RiotGuiApply();            /* 0.6.61a: the window (Dear ImGui) and the live settings; the modules above have registered theirs by now */
         RiotVertexShaderApply();   /* a measurement only, too: the vertex shaders the game creates */
@@ -180,6 +187,7 @@ static void Start(HINSTANCE Instance) {
         RiotTimingApply();
         RiotTextureApply();
         RiotModelApply();     /* a measurement only for now: the model chunks the game reads */
+        RiotMaterialGuardApply();   /* 0.6.78a: Ties That Bind only; skips a model draw that would read an empty material */
         RiotButtonsApply();   /* after the texture module, whose reader it hands the atlas to */
         RiotFilesApply();     /* a diagnostic: it only writes to the log */
     }

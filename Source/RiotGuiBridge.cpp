@@ -136,7 +136,7 @@ static bool TypedSlider(const char *Label, float *Value, float Min, float Max, f
 
 /* One live item: a switch as a check box, a number as a slider with its Default button and the line to write in RiotFix.ini to keep the value. */
 static void DrawLiveItem(int Index, const RiotLiveItem *Item) {
-    static float BeforeClick[32];   /* what each slider held before the click that is now on it (RiotLive keeps at most 32) */
+    static float BeforeClick[64];   /* what each slider held before the click that is now on it (RiotLive keeps at most 64) */
     ImGui::PushID(Index);
     if (Item->Switch) {
         bool On = *Item->Switch != 0;
@@ -164,7 +164,7 @@ static void DrawLivePage(const RiotGuiActions *Actions) {
     }
     const char *Groups[16];
     int GroupCount = 0;
-    for (int Index = 0; Index < Count && Index < 32; Index++) {   /* the groups, in the order they first appear (a group may be registered by two modules) */
+    for (int Index = 0; Index < Count && Index < 64; Index++) {   /* the groups, in the order they first appear (a group may be registered by two modules) */
         const char *const Name = RiotLiveAt(Index)->Group;
         bool Known = false;
         for (int G = 0; G < GroupCount; G++) if (strcmp(Groups[G], Name) == 0) Known = true;
@@ -175,6 +175,12 @@ static void DrawLivePage(const RiotGuiActions *Actions) {
         for (int G = 0; G < GroupCount; G++) if (strcmp(Groups[G], "Flashlight") == 0) Known = true;
         if (!Known && GroupCount < 16) Groups[GroupCount++] = "Flashlight";
     }
+    for (int First = 1; First < GroupCount; First++) {   /* 0.6.70r: the groups in alphabetical order (the items are, in RiotLive) */
+        const char *const Moving = Groups[First];
+        int At = First;
+        while (At > 0 && _stricmp(Groups[At - 1], Moving) > 0) { Groups[At] = Groups[At - 1]; At--; }
+        Groups[At] = Moving;
+    }
     /* 0.6.61q: one collapsing section for each group, in a scrolling area, instead of a tab for each; the two buttons under it stay in view. */
     if (GroupCount > 0 && ImGui::BeginChild("LiveGroups", ImVec2(0, -(ImGui::GetFrameHeightWithSpacing() * 2.0f + 10.0f)))) {
         for (int G = 0; G < GroupCount; G++) {
@@ -182,7 +188,7 @@ static void DrawLivePage(const RiotGuiActions *Actions) {
             const bool Flashlight = strcmp(Groups[G], "Flashlight") == 0;
             if (Flashlight && !ImGui::BeginTabBar("FlashlightTabs")) continue;
             if (!Flashlight || ImGui::BeginTabItem("Settings")) {   /* the Flashlight section has two tabs: its sliders, and the shadow page */
-                for (int Index = 0; Index < Count && Index < 32; Index++) {
+                for (int Index = 0; Index < Count && Index < 64; Index++) {
                     const RiotLiveItem *Item = RiotLiveAt(Index);
                     if (strcmp(Item->Group, Groups[G]) == 0) DrawLiveItem(Index, Item);
                 }
@@ -479,8 +485,12 @@ void RiotGuiBridgeFrame(void *Device, const RiotGuiStatus *Status, const RiotGui
     if (Status->ShowFps || Status->ShowGraph) DrawFps(Status->ShowGraph != 0);
     if (Open) DrawWindow(Status, Actions);
     ImGui::Render();
+    /* 0.6.69c: the backend sets the states it needs and puts the game's back with a state block, which does not go through the watchers of the other modules (RiotSoftParticles read its
+     * ZENABLE 0 as the game's own for every frame with the flashlight off): they leave the states alone while the window is drawn. */
+    RiotFlashlightShadowHold(1);
     if (Direct->BeginScene() >= 0) {
         ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
         Direct->EndScene();
     }
+    RiotFlashlightShadowHold(0);
 }

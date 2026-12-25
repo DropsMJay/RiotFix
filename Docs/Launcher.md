@@ -29,7 +29,7 @@ A 32-bit program can address 2 GB, or 4 GB on 64-bit Windows when its executable
 
 Nothing about the settings is typed into the launcher. It reads `RiotFix.ini`: a setting is a line `<letter><Name>=<value>` (the letter is `i` whole number, `f` number with a point, `s` text; `Scripts/CheckIniKeys.py` checks it against the code), and its description is the block of `;` comment lines directly above it. So that this works:
 
-- a comment block belongs to the setting right below it; a block stops at a blank line, at another setting, or at a setting that is switched off with a semicolon (`;iWidenCulling=1`, which is not shown);
+- a comment block belongs to the setting right below it; a block stops at a blank line, at another setting, or at a setting that is switched off with a semicolon (`;iWaterDumpKey=121`, which is not shown);
 - settings written one after another with no comment between them (the nine `fXxxBudget`, the four `iInvert...`) share the comment of the first;
 - in a comment, lines are joined into paragraphs, a bare `;` line ends a paragraph, and an indented line (a table) keeps its own line.
 

@@ -21,6 +21,9 @@
 #include "RiotCore.h"
 #include "RiotDevice.h"
 #include "RiotSettings.h"
+#include "RiotFlashlightShadow.h"
+#include <windows.h>
+#include <stdio.h>
 #include <d3d9.h>
 #include <string.h>
 
@@ -30,7 +33,7 @@ static const DeviceAddresses Addresses[GameCount] = {
     [GameTTB] = { 0x5E545C },
 };
 
-enum { MostSets = 12, DeviceSlotReset = 16, DeviceSlotPresent = 17, DirectSlotCreateDevice = 16 };
+enum { MostSets = 32, DeviceSlotReset = 16, DeviceSlotPresent = 17, DirectSlotCreateDevice = 16 };
 
 typedef void *(WINAPI *Direct3DCreate9FunctionType)(UINT);
 typedef HRESULT (STDMETHODCALLTYPE *CreateDeviceFunctionType)(void *, UINT, DWORD, HWND, DWORD, void *, void **);
@@ -71,8 +74,29 @@ static int ChangeParameters(void *Direct3D, UINT Adapter, DWORD Type, void *Para
 
 static int ReplaceSlot(DWORD *Vtable, int Slot, DWORD Ours) { return WriteCode((DWORD)(size_t)&Vtable[Slot], &Ours, 4); }
 
+static DWORD *HookedTable;
+enum { DeviceTableSlots = 119 };   /* IDirect3DDevice9 has 119 methods */
+static DWORD TableSnapshot[DeviceTableSlots];   /* 0.6.70k: the hooked table as it was at the last Present, every module's hooks in it */
+static int SnapshotTaken;   /* 0.6.70j: the table the device had when it was made, which every module's hooks are written into */
+static unsigned PresentCalls;   /* 0.6.70i: all of them, for RiotDeviceDescribe */
+static void *LastPresentDevice;
 static HRESULT STDMETHODCALLTYPE WatchedPresent(void *Self, const RECT *Source, const RECT *Target, HWND Window, const void *Dirty) {
-    for (int Index = 0; Index < SetCount; Index++) if (Sets[Index].BeforePresent) Sets[Index].BeforePresent(Self);
+    static unsigned PresentLines, SetDone[MostSets];
+    LastPresentDevice = Self;
+    if (HookedTable && *(DWORD **)Self == HookedTable) { memcpy(TableSnapshot, HookedTable, sizeof TableSnapshot); SnapshotTaken = 1; }   /* 0.6.70k: the hooks as they stand while the frames go through them */
+    for (int Index = 0; Index < SetCount; Index++) if (Sets[Index].BeforePresent) { Sets[Index].BeforePresent(Self); SetDone[Index]++; }
+    static DWORD LastBeat;
+    const DWORD NowTick = GetTickCount();
+    const int TimeBeat = !LastBeat || NowTick - LastBeat >= 5000;
+    if (TimeBeat) LastBeat = NowTick;
+    if ((++PresentCalls % 300 == 0 || TimeBeat) && PresentLines < 40) {   /* 0.6.70h: also every 5 s of the clock */   /* 0.6.70f: a heartbeat, to see whether the frames and every module's callback go on */
+        char Counts[MostSets * 8 + 1];
+        size_t Used = 0;
+        for (int Index = 0; Index < SetCount && Used + 8 < sizeof Counts; Index++) Used += (size_t)snprintf(Counts + Used, sizeof Counts - Used, " %u", SetDone[Index]);
+        Counts[Used] = 0;
+        PresentLines++;
+        Log("[device] Present call %u, tick %lu ms, %d set(s) of callbacks, watchers held %d; callbacks finished per set:%s", PresentCalls, (unsigned long)GetTickCount(), SetCount, RiotFlashlightShadowBusy(), Counts);
+    }
     return OriginalPresent(Self, Source, Target, Window, Dirty);
 }
 
@@ -101,9 +125,46 @@ static HRESULT STDMETHODCALLTYPE WatchedReset(void *Self, void *Parameters) {
     return Result;
 }
 
+/* 0.6.75c: the machine, once, at the first CreateDevice: processor, memory, Windows, the graphics adapter and its driver. For the logs that come back. */
+static void LogMachine(void *Direct3D, UINT Adapter) {
+    static int Done;
+    if (Done++) return;
+    char Processor[128] = "unknown";
+    HKEY Key;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", 0, KEY_READ, &Key) == ERROR_SUCCESS) {
+        DWORD Size = sizeof Processor - 1, Type = 0;
+        if (RegQueryValueExA(Key, "ProcessorNameString", NULL, &Type, (BYTE *)Processor, &Size) != ERROR_SUCCESS) strcpy(Processor, "unknown");
+        Processor[sizeof Processor - 1] = 0;
+        RegCloseKey(Key);
+    }
+    SYSTEM_INFO Info;
+    GetSystemInfo(&Info);
+    MEMORYSTATUSEX Memory;
+    memset(&Memory, 0, sizeof Memory);
+    Memory.dwLength = sizeof Memory;
+    GlobalMemoryStatusEx(&Memory);
+    typedef LONG (WINAPI *VersionFunctionType)(OSVERSIONINFOW *);
+    OSVERSIONINFOW Version;
+    memset(&Version, 0, sizeof Version);
+    Version.dwOSVersionInfoSize = sizeof Version;
+    VersionFunctionType RtlVersion = (VersionFunctionType)(void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlGetVersion");
+    if (RtlVersion) RtlVersion(&Version);
+    Log("[machine] processor: %s (%lu logical processors)", Processor, (unsigned long)Info.dwNumberOfProcessors);
+    Log("[machine] memory: %lu MB physical, %lu MB free", (unsigned long)(Memory.ullTotalPhys >> 20), (unsigned long)(Memory.ullAvailPhys >> 20));
+    Log("[machine] Windows %lu.%lu build %lu", (unsigned long)Version.dwMajorVersion, (unsigned long)Version.dwMinorVersion, (unsigned long)Version.dwBuildNumber);
+    D3DADAPTER_IDENTIFIER9 Identifier;
+    memset(&Identifier, 0, sizeof Identifier);
+    if (SUCCEEDED(IDirect3D9_GetAdapterIdentifier((IDirect3D9 *)Direct3D, Adapter, 0, &Identifier)))
+        Log("[machine] graphics: %s, driver %s %u.%u.%u.%u, vendor 0x%04lX device 0x%04lX", Identifier.Description, Identifier.Driver,
+            (unsigned)HIWORD(Identifier.DriverVersion.HighPart), (unsigned)LOWORD(Identifier.DriverVersion.HighPart),
+            (unsigned)HIWORD(Identifier.DriverVersion.LowPart), (unsigned)LOWORD(Identifier.DriverVersion.LowPart), (unsigned long)Identifier.VendorId, (unsigned long)Identifier.DeviceId);
+    else Log("[machine] graphics: the adapter's description could not be read");
+}
+
 static HRESULT STDMETHODCALLTYPE WatchedCreateDevice(void *Self, UINT Adapter, DWORD Type, HWND Window, DWORD Behaviour,
                                                      void *Parameters, void **Device) {
     Log("[device] CreateDevice asked (adapter %u, behaviour 0x%lX)", (unsigned)Adapter, (unsigned long)Behaviour);
+    LogMachine(Self, Adapter);
     unsigned char Saved[56];
     const int Changed = ChangeParameters(Self, Adapter, Type, Parameters, Saved);
     LogParameters("CreateDevice asked", Parameters);
@@ -119,6 +180,7 @@ static HRESULT STDMETHODCALLTYPE WatchedCreateDevice(void *Self, UINT Adapter, D
     if (Result < 0 || !Device || !*Device) return Result;
     DWORD *const Vtable = *(DWORD **)*Device;
     if (!OriginalReset) {
+        HookedTable = Vtable;
         OriginalReset = (ResetFunctionType)(size_t)Vtable[DeviceSlotReset];
         OriginalPresent = (PresentFunctionType)(size_t)Vtable[DeviceSlotPresent];
         if (!ReplaceSlot(Vtable, DeviceSlotReset, (DWORD)(size_t)WatchedReset) ||
@@ -160,5 +222,45 @@ int RiotDeviceWatch(const RiotDeviceHooks *Hooks) {
     if (!WriteCode(Slot, &Ours, 4)) { Log("[device] the import slot of Direct3DCreate9 could not be written"); return 0; }
     Installed = 1;
     Log("[device] Direct3DCreate9 watched (import slot 0x%lX)", (unsigned long)Slot);
+    return 1;
+}
+
+/* 0.6.70i: what the device's table says now, for a log line written by a module that runs on the draws, so that "the frames go on but the Present hook is silent" can be told from
+ * "the hook was replaced". */
+static HRESULT STDMETHODCALLTYPE WatchedPresent(void *Self, const RECT *Source, const RECT *Target, HWND Window, const void *Dirty);
+void RiotDeviceDescribe(void *Device, char *Out, unsigned Size) {
+    const DWORD *const Table = Device ? *(const DWORD *const *)Device : NULL;
+    snprintf(Out, Size, "device %p, its table %p (the hooked one %p), the Present slot holds 0x%08lX (ours is 0x%08lX), the Reset slot 0x%08lX; Present calls so far %u, the last one on device %p",
+             Device, (const void *)Table, (const void *)HookedTable, Table ? (unsigned long)Table[DeviceSlotPresent] : 0ul, (unsigned long)(size_t)WatchedPresent, Table ? (unsigned long)Table[DeviceSlotReset] : 0ul, PresentCalls, LastPresentDevice);
+}
+
+/* 0.6.70k: the 0.6.70j log shows that the repair of the table POINTER never fired (no "put back" line), yet at the first overlay draw the table the device points at still held the
+ * unhooked Present and Reset. So the pointer is the same and the CONTENTS of the table were rewritten (the 0.6.70i "another table" was an inference from those two slots, not a measurement).
+ * This compares the hooked table with the copy taken at the last Present, writes back every slot that differs, and logs which step (Where) found the difference, with the first slots, so that
+ * the log says which Direct3D call undoes the hooks. It does nothing, and costs one memcmp, while the table is as it was. */
+int RiotDeviceRepairTable(void *Device, const char *Where) {
+    static unsigned Lines, Total;
+    if (!Device || !HookedTable || !SnapshotTaken) return 0;
+    int Repaired = 0;
+    DWORD **const Pointer = (DWORD **)Device;
+    if (*Pointer != HookedTable) {
+        Total++;
+        if (Lines < 16) { Lines++; Log("[device] after %s: the device's table was %p, not the hooked one %p: put back", Where, (void *)*Pointer, (void *)HookedTable); }
+        *Pointer = HookedTable;
+        Repaired = 1;
+    }
+    if (memcmp(HookedTable, TableSnapshot, sizeof TableSnapshot) == 0) return Repaired;
+    unsigned Changed = 0;
+    char Text[300];
+    size_t Used = 0;
+    Text[0] = 0;
+    for (int Slot = 0; Slot < DeviceTableSlots; Slot++) {
+        if (HookedTable[Slot] == TableSnapshot[Slot]) continue;
+        if (Changed < 4 && Used + 60 < sizeof Text) Used += (size_t)snprintf(Text + Used, sizeof Text - Used, " slot %d was 0x%08lX now 0x%08lX;", Slot, (unsigned long)TableSnapshot[Slot], (unsigned long)HookedTable[Slot]);
+        Changed++;
+        WriteCode((DWORD)(size_t)&HookedTable[Slot], &TableSnapshot[Slot], 4);
+    }
+    Total++;
+    if (Lines < 16) { Lines++; Log("[device] after %s: %u of %d slots of the hooked table %p had been rewritten and are put back (time %u):%s", Where, Changed, (int)DeviceTableSlots, (void *)HookedTable, Total, Text); }
     return 1;
 }

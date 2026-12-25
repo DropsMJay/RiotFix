@@ -244,13 +244,32 @@ static int AddSection(const char *Path) {
     return Index;
 }
 
+/* 0.6.70r: the folders under Graphics are listed in alphabetical order, all made where the first of them would have been. */
+static int ComparePaths(const void *A, const void *B) { return _stricmp(*(const char *const *)A, *(const char *const *)B); }
+
+static void AddGraphicsSections(void) {
+    const char *Paths[48];
+    int PathCount = 0;
+    for (int Index = 0; Index < Ini.FieldCount; Index++) {
+        const char *Path = TabOf(&Ini.Fields[Index]);
+        if (!InSection(Path, "Graphics") || OptionSectionHidden(Path) || OptionHidden(Ini.Fields[Index].Key, Game.Id)) continue;
+        int Known = 0;
+        for (int Each = 0; Each < PathCount; Each++) if (strcmp(Paths[Each], Path) == 0) Known = 1;
+        if (!Known && PathCount < 48) Paths[PathCount++] = Path;
+    }
+    qsort(Paths, (size_t)PathCount, sizeof Paths[0], ComparePaths);
+    for (int Each = 0; Each < PathCount; Each++) AddSection(Paths[Each]);
+}
+
 static void BuildTabs(void) {
     SectionCount = 0;
     TreeSyncing = 1;
     TreeView_DeleteAllItems(Tree);
+    int GraphicsAdded = 0;
     for (int Index = 0; Index < Ini.FieldCount; Index++) {
         const char *Path = TabOf(&Ini.Fields[Index]);
         if (OptionSectionHidden(Path) || OptionHidden(Ini.Fields[Index].Key, Game.Id)) continue;
+        if (InSection(Path, "Graphics")) { if (!GraphicsAdded) AddGraphicsSections(); GraphicsAdded = 1; continue; }
         AddSection(Path);
     }
     for (int Index = 0; Index < SectionCount; Index++) TreeView_Expand(Tree, SectionItems[Index], TVE_EXPAND);
@@ -270,7 +289,7 @@ static void SetRow(int Row) {
     wchar_t Name[96], Value[512];
     const char *Friendly = OptionName(Field->Key);
     wchar_t Title[80];
-    ToWide(Friendly ? Friendly : Field->Key, Title, 80);
+    ToWide(Friendly ? Friendly + (Friendly[0] == '_') : Field->Key, Title, 80);   /* 0.6.70ap: a leading "_" only sorts the setting first, it is not shown */
     Format(Name, 96, L"%ls%ls", Title, IniCheckValue(Field) ? L"  !" : IniIsChanged(Field) ? L"  *" : L"");
     OptionEditor Editor = OptionEditorFor(Field->Key, Field->Value, Game.Id);
     const char *Label = Field->Value;
@@ -301,7 +320,15 @@ static int HasWord(const char *Text, const char *Word) {
 /* A setting matches a search when its name, its key or its description holds the text. */
 static int MatchesSearch(const IniField *Field) {
     const char *Friendly = OptionName(Field->Key);
-    return (Friendly && HasWord(Friendly, SearchText)) || HasWord(Field->Key, SearchText) || (Field->Description && HasWord(Field->Description, SearchText));
+    return (Friendly && HasWord(Friendly + (Friendly[0] == '_'), SearchText)) || HasWord(Field->Key, SearchText) || (Field->Description && HasWord(Field->Description, SearchText));
+}
+
+/* 0.6.70r: the settings of Graphics are listed by the name they show (letters in either case); the other pages keep the order of the file.
+ * 0.6.70ap: a name that starts with "_" (the switch of a feature) sorts before every letter, and is shown without it. */
+static int CompareShown(const void *A, const void *B) {
+    const char *KeyA = Ini.Fields[*(const int *)A].Key, *KeyB = Ini.Fields[*(const int *)B].Key;
+    const char *NameA = OptionName(KeyA), *NameB = OptionName(KeyB);
+    return _stricmp(NameA ? NameA : KeyA, NameB ? NameB : KeyB);
 }
 
 static void FillList(int Section) {
@@ -314,6 +341,7 @@ static void FillList(int Section) {
         if (SearchText[0]) { if (!OptionSectionHidden(TabOf(Field)) && MatchesSearch(Field)) Shown[ShownCount++] = Index; }
         else if (Section >= 0 && Section < SectionCount && InSection(TabOf(Field), SectionNames[Section])) Shown[ShownCount++] = Index;
     }
+    if (!SearchText[0] && Section >= 0 && Section < SectionCount && InSection(SectionNames[Section], "Graphics")) qsort(Shown, (size_t)ShownCount, sizeof Shown[0], CompareShown);
     for (int Row = 0; Row < ShownCount; Row++) {
         LVITEMW Item = { .mask = LVIF_TEXT };
         Item.iItem = Row;
@@ -489,11 +517,25 @@ static void ShowEditor(void) {
     Updating = 0;
 }
 
+/* "Flashlight Shadow Type" is the one choice for every shadow: the flashlight's edge (iFlashlightShadowFilter) and the blur of the game's
+ * own shadows (fSoftShadows, which the list does not show). Sharp (0) turns the blur off; any other type turns it on at 2 when it was off,
+ * and leaves a strength the file already has (a hand-set 4) alone. Undo puts the blur back as the file had it. */
+static void LinkShadowType(const IniField *Chosen, int Undo) {
+    if (_stricmp(Chosen->Key, "iFlashlightShadowFilter") != 0) return;
+    IniField *Blur = NULL;
+    for (int Index = 0; Index < Ini.FieldCount; Index++) if (_stricmp(Ini.Fields[Index].Key, "fSoftShadows") == 0) Blur = &Ini.Fields[Index];
+    if (!Blur) return;
+    if (Undo) IniSetValue(Blur, Blur->Loaded);
+    else if (atoi(Chosen->Value) == 0) IniSetValue(Blur, "0");
+    else if (atof(Blur->Value) <= 0.0) IniSetValue(Blur, "2");
+}
+
 /* The user changed the value of the selected setting. */
 static void ValueChanged(const char *Value) {
     if (Updating || Selected < 0) return;
     IniField *Field = &Ini.Fields[Selected];
     IniSetValue(Field, Value);
+    LinkShadowType(Field, 0);
     for (int Row = 0; Row < ShownCount; Row++) if (Shown[Row] == Selected) SetRow(Row);
     EnableWindow(UndoButton, IniIsChanged(Field));
     ShowProblem(Field);
@@ -942,7 +984,7 @@ static LRESULT CALLBACK WindowProc(HWND Handle, UINT Message, WPARAM WParam, LPA
             if (HIWORD(WParam) == BN_CLICKED) { Display.Windowed = SendMessageW(WindowedCheck, BM_GETCHECK, 0, 0) == BST_CHECKED; UpdateTitle(); }
             break;
         case IdUndo:
-            if (Selected >= 0) { IniSetValue(&Ini.Fields[Selected], Ini.Fields[Selected].Loaded); ShowEditor(); for (int Row = 0; Row < ShownCount; Row++) if (Shown[Row] == Selected) SetRow(Row); UpdateTitle(); }
+            if (Selected >= 0) { IniSetValue(&Ini.Fields[Selected], Ini.Fields[Selected].Loaded); LinkShadowType(&Ini.Fields[Selected], 1); ShowEditor(); for (int Row = 0; Row < ShownCount; Row++) if (Shown[Row] == Selected) SetRow(Row); UpdateTitle(); }
             break;
         case IdMemoryButton: ChangeMemory(); break;
         case IdPresetApply: if (HIWORD(WParam) == BN_CLICKED) ApplyPreset(0); break;

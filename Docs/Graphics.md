@@ -253,6 +253,20 @@ Retracted along the way: the addresses 0x4E2807, 0x466683, 0x4DD43D, 0x499022 an
 stack residue, not callers of a draw; `FUN_004D9BF0` is a plane-set test, not a degenerate-box test; a shader's number in the
 trace depends on creation order in each session and says nothing about the object class.
 
+## The character's shadow on walls, tried and dropped (The Suffering, 0.6.74a to 0.6.74f)
+
+The idea: carry the game's shadow of a character onto surfaces it leaves unshadowed (the yard's brick walls). It was built, run in play and taken out again in 0.6.74g. What was learned stays here.
+
+**What the game does (measured).** One shadow pass per frame draws the casters (a character) into a shadow texture; then 12 to 21 receiver draws put it on the scene. The receivers are the draws whose vertex shader reads c55 to c59: c0 to c3 is the object matrix times the camera, c4 and c5 are the texture's u and v rows from the object's position, c80 is the shadow's colour (0.247 grey). The blend is SRCALPHA / ONE with REVSUBTRACT. The frame order is the whole opaque world, then the shadow pass, then the receivers, then the blended draws. The floor, the pillars, the office's wall and the blood decal mesh are receivers.
+
+**What was built.** A screen-space pass inside the volumetric fog's pass, after the ambient occlusion: from the receivers' c0 to c5 and the camera's c0 to c3 (the set most other draws keep) it worked out per pixel, from the depth, where the point falls in the shadow texture and how far behind the character it is along the light, and subtracted c80 x the texture's alpha. To avoid darkening twice it copied the render target at the first receiver draw and compared it with the fog pass's copy (after the receivers): what the game had taken off was discounted, so the result was the larger of the two. The shader was ps_2_x by hand; the driver refused one version of 212 dwords (`0x8876086C`) and took the 203-dword one.
+
+**What the tests showed.** The silhouette and the position test (the half-space behind the character's legs) did land on the brick; the discount worked (no double darkening on the floor, the pillar, the office's wall). But with the effect off and `iObjectsReceiveShadows=1` the same silhouette was on the brick in the same pose, so in that setting the bricks are receivers already and the pass added nothing visible. The debug view that showed the game's own darkening (the difference between the two copies) was dark on the bricks, and that contradiction was never explained.
+
+**Not tried.** The same pose with `iObjectsReceiveShadows=0`: if the bricks get no shadow then, the idea would still have a use for anyone who does not use that option.
+
+**Limits it had.** Only the last shadow pass of a frame; a frame with no receiver near the texture's middle drew nothing; no surface normal (a surface facing away from the light got the shadow as well); the light's direction taken as pointing down.
+
 ## The flashlight, per pixel (measured in both games, 0.6.40 to 0.6.42)
 
 The game never lights a pixel: every scene draw is fixed function in the pixel stage (stage 0 texture x diffuse, in Ties That Bind a stage 1

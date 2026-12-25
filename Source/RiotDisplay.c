@@ -287,7 +287,6 @@ static int ApplyRefreshRate(void) {
 
 /* ================================================================ Widescreen */
 static float OriginalLensConstant, LensConstant, AppliedLensConstant;
-static int WidenCulling;
 static float PlayFieldOfView, FirstPersonFieldOfView;   /* [Video] fTPFOV and
                                                            fFPFOV: horizontal degrees, 0 = the game's */
 static int WatchRendererFieldOfView(void);
@@ -388,7 +387,6 @@ static void RescaleCameras(float Ratio) {
             continue;
         }
         float *Second = (float *)((char *)Camera + A->SecondLensOffset);
-        if (WidenCulling && *Second > 0.0f && *Second < 3.0e38f) *Second *= Ratio;
         ((SetLensFunctionType)A->SetLens)(Camera, Lens * Ratio);   /* writes the lens and rebuilds the view */
         if (RescaleLogs < 4)
             Log("[widescreen] camera %d: lens %g -> %g, second lens %g", Index, Lens, Lens * Ratio, *Second);
@@ -948,7 +946,6 @@ static void ApplyWidescreen(void) {
         Log("Widescreen horizontal field of view: third person %g, first person %g (0 = the game's)", PlayFieldOfView, FirstPersonFieldOfView);
     }
     InstallIconFix();
-    WidenCulling = IniInt("Video", "WidenCulling", 0);
     OriginalCutsceneFraming = IniInt("Video", "OriginalCutsceneFraming", 1);
     Log("Cutscenes keep their original framing: %s", OriginalCutsceneFraming ? "on" : "off (widened like the game)");
     if (OriginalCutsceneFraming)
@@ -1000,22 +997,20 @@ static void ThisCall LoggedSetFieldOfView(void *Camera, float Degrees) {
     LogFieldOfView(0, "camera field of view", Camera, Degrees, (DWORD)__builtin_return_address(0));
     OriginalSetFieldOfView(Camera, Degrees);
 }
-/* [Video] WidenCulling, after the engine has written the lens, not before: the engine works the second lens out
- * from the angle on every call, so a value written anywhere else is back to the game's on the very next set. The first
- * build of this option scaled it inside RescaleCameras, which runs only when the lens constant changes - at start-up
- * and at the ends of a cutscene - so it was overwritten within a frame or two and the option looked like it did
- * nothing. It was never really tested. Whether the second lens is what the culling reads is still a hypothesis; the
- * picture losing whole rooms at the sides while the first lens is widened and the second is not is what suggests it. */
-static void WidenSecondLens(void *Camera) {
-    if (!WidenCulling || !A->SecondLensOffset || OriginalLensConstant <= 0.0f || LensConstant <= 0.0f) return;
-    float *Second = (float *)((char *)Camera + A->SecondLensOffset);
-    if (*Second > 0.0f && *Second < 3.0e38f) *Second *= LensConstant / OriginalLensConstant;
+/* 0.6.70at: how many times wider the picture is than the view the engine culls with. The engine projects chunks to the screen with the
+ * lens it had at 4:3 and keeps only those that cross a window of -1..1; widescreen widens the first lens by OriginalLensConstant /
+ * LensConstant, so the window has to grow by the same factor or a chunk wholly inside the outer eighth of each side is never listed
+ * (proved in the game: with both window tests forced to "inside", the pieces missing at the edges came back). 1 at 4:3, in a cutscene
+ * with the original framing and when the lens is not rescaled. */
+float RiotDisplayCullingWidth(void) {
+    if (OriginalLensConstant <= 0.0f || LensConstant <= 0.0f) return 1.0f;
+    const float Ratio = OriginalLensConstant / LensConstant;
+    return Ratio > 1.0f ? Ratio : 1.0f;
 }
 
 static void ThisCall LoggedSetSecondFieldOfView(void *Camera, float Degrees) {
     LogFieldOfView(1, "camera second field of view", Camera, Degrees, (DWORD)__builtin_return_address(0));
     OriginalSetSecondFieldOfView(Camera, Degrees);
-    WidenSecondLens(Camera);
 }
 /* The renderer's two angle setters: log (LogCameras) and the angles chosen in the .ini (FieldOfView). */
 static int LogCamerasOn, RendererWatched;
@@ -1070,7 +1065,6 @@ static void ThisCall WatchedRendererSecond(void *Renderer, float Degrees) {
         LogFieldOfView(3, Which, Renderer, Angle, Caller);
     }
     OriginalRendererSecond(Renderer, Angle);
-    WidenSecondLens(Renderer);
 }
 static int WatchRendererFieldOfView(void) {
     if (RendererWatched) return 2;

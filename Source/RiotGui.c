@@ -78,19 +78,44 @@ static void ActionApplyPreset(int Index) {
 }
 static const RiotGuiActions Actions = { ActionSaveDisplay, ActionSetShowFps, ActionSetShowGraph, ActionReload, ActionSaveIni, RiotPresetCount, RiotPresetName, RiotPresetNote, ActionApplyPreset };
 
+/* 0.6.70h: the window's key and the reload key are also read from the keyboard's state each frame (GetAsyncKeyState), because in full screen no key message reaches the game's
+ * window (0.6.70g log: not one WM_KEYDOWN in a whole session; every log in which the window opened was a windowed one). A key that both ways see is taken once: a second press
+ * within 250 ms of the first is the same press. */
+static void ToggleWindow(const char *How) {
+    static DWORD Last;
+    const DWORD Now = GetTickCount();
+    if (Last && Now - Last < 250) return;
+    Last = Now;
+    Open = !Open;
+    Log("Gui: %s (%s)", Open ? "opened" : "closed", How);
+    if (Open) { RefreshSaved(); Status.Message = NULL; Status.JustOpened = 1; RiotSettingsLogState("window opened"); }
+    if (!Open) {   /* a button held when the window shuts must not stay down in it */
+        static const unsigned char Up[8];
+        RiotGuiBridgeMouse(0, 0, 0, Up, 8);
+    }
+}
+static void PressReload(void) {
+    static DWORD Last;
+    const DWORD Now = GetTickCount();
+    if (Last && Now - Last < 250) return;
+    Last = Now;
+    ActionReload();
+}
+
 static LRESULT CALLBACK GuiWindowProc(HWND Handle, UINT Message, WPARAM WParam, LPARAM LParam) {
+    {   /* 0.6.70g: which keys reach the window, so a key that does not open it can be told from one that never arrives */
+        static int KeyLines;
+        if ((Message == WM_KEYDOWN || Message == WM_SYSKEYDOWN) && !(LParam & 0x40000000) && KeyLines < 30) {
+            KeyLines++;
+            Log("Gui: key 0x%lX arrived at the game's window (%s; the window key is 0x%X%s)", (unsigned long)WParam, Message == WM_SYSKEYDOWN ? "system key" : "key", Hotkey, WParam == (WPARAM)Hotkey ? ", this one" : "");
+        }
+    }
     if (ReloadKey > 0 && Message == WM_KEYDOWN && WParam == (WPARAM)ReloadKey && !(LParam & 0x40000000)) {   /* works with the window shut as well */
-        ActionReload();
+        PressReload();
         return 0;
     }
     if (Message == WM_KEYDOWN && WParam == (WPARAM)Hotkey && !(LParam & 0x40000000)) {   /* bit 30: a repeat */
-        Open = !Open;
-        Log("Gui: %s", Open ? "opened" : "closed");
-        if (Open) { RefreshSaved(); Status.Message = NULL; Status.JustOpened = 1; RiotSettingsLogState("window opened"); }
-        if (!Open) {   /* a button held when the window shuts must not stay down in it */
-            static const unsigned char Up[8];
-            RiotGuiBridgeMouse(0, 0, 0, Up, 8);
-        }
+        ToggleWindow("key message");
         return 0;
     }
     if (RiotGuiBridgeMessage(Handle, Message, WParam, LParam, Open)) return 0;
@@ -119,7 +144,17 @@ static void GuiCreated(void *Device, HWND Handle) {
 static void GuiBeforeReset(void *Device) { (void)Device; if (Ready) RiotGuiBridgeBeforeReset(); }
 static void GuiAfterReset(void *Device, long Result) { (void)Device; if (Ready) RiotGuiBridgeAfterReset(Result >= 0); }
 static void GuiBeforePresent(void *Device) {
-    if (!Ready || (!Open && !Status.ShowFps && !Status.ShowGraph)) return;
+    if (!Ready) return;
+    {   /* 0.6.70h: the keys, read from the keyboard's state (an edge: down now, not down the frame before) */
+        static int HotDown, ReloadDown;
+        const int Hot = (GetAsyncKeyState(Hotkey) & 0x8000) != 0, Reload = ReloadKey > 0 && (GetAsyncKeyState(ReloadKey) & 0x8000) != 0;
+        if (Hot && !HotDown) ToggleWindow("keyboard state");
+        if (Reload && !ReloadDown) PressReload();
+        HotDown = Hot; ReloadDown = Reload;
+    }
+    if (!Open && !Status.ShowFps && !Status.ShowGraph) return;
+    static int FrameLines;
+    if (Open && FrameLines < 3) { FrameLines++; Log("Gui: drawing the window (frame %d after opening)", FrameLines); }
     RiotGuiBridgeFrame(Device, &Status, &Actions, Open);
     Status.JustOpened = 0;
 }

@@ -14,8 +14,8 @@
 static const char *const Switches[] = {
     "iSkipIntro", "iShowVersion", "iBorderless", "iConfineCursorToScreen", "iHideCursor", "iIdleWhenInactive",
     "iWidescreen", "iOriginalHUDPos", "iOriginalCutsceneFraming", "iCinematicBlackBars",
-    "iAnisotropicGenerateMips", "iReflectionSquareTexture", "iFlashlightDynamicShadow", "iFlashlightCone", "iPerPixelLightning", "iObjectsReceiveShadows",
-    "iRenderAllPortals", "iBlackAndWhite", "iColourGrading", "iConsoleRange",
+    "iAnisotropicGenerateMips", "iFlashlightDynamicShadow", "iFlashlightShadowCascade", "iFlashlightCone", "iFresnel", "iPerPixelLightning", "iObjectsReceiveShadows",
+    "iBlackAndWhite", "iColourGrading", "iConsoleRange",
     "iFontOutline", "iOutlineShadow", "iOutlineAll",
     "iFixVoiceEndDelay", "iFixSoundTailHold", "iEngineReverbThroughEax", "iReverbShortSounds",
     "iLogBudgetUse", "iModLoader", "iFlipTextures", "iLogLoadedFiles",
@@ -30,7 +30,7 @@ static const char *const Switches[] = {
 #define Count(Array) ((int)(sizeof(Array) / sizeof((Array)[0])))
 
 static const OptionChoice ShadowFilter[] = {
-    { "0", "0 - Sharp Shadows (One texel)" }, { "1", "1 - Smooth (2 x 2 texels)" }, { "2", "2 - Soft (4 x 4 texels)" },
+    { "0", "0 - Sharp (One texel)" }, { "1", "1 - Smooth (2 x 2 texels)" }, { "2", "2 - Soft (4 x 4 texels)" }, { "3", "3 - PCSS (Sharp at the caster, soft away from it)" }, { "4", "4 - Rotated (16 taps on a disc, grain instead of steps)" },
 };
 static const OptionChoice ShadowCasters[] = {
     { "0", "0 - Original Behavior" }, { "1", "1 - Player only" }, { "2", "2 - Characters" }, { "3", "3 - All" },
@@ -49,7 +49,7 @@ static const OptionChoice VSyncModes[] = {
 static const OptionChoice BloomModes[] = {
     { "0", "Off" }, { "1", "On (the game's own, lit objects only)" }, { "3", "Enhanced" },
 };
-static const OptionChoice BloomThreshold[] = { { "0.0", NULL }, { "0.1", NULL }, { "0.25", "0.25 - Default" }, { "0.4", NULL }, { "0.5", NULL }, { "0.75", NULL } };
+static const OptionChoice BloomThreshold[] = { { "0.0", NULL }, { "0.02", "0.02 - Default" }, { "0.1", NULL }, { "0.25", NULL }, { "0.4", NULL }, { "0.5", NULL }, { "0.75", NULL } };
 static const OptionChoice BloomLevels[] = { { "1", NULL }, { "2", NULL }, { "3", "3 - Default" }, { "4", NULL } };
 static const OptionChoice VolumeFogModes[] = { { "0", "Off" }, { "1", "On" }, { "2", "Debug View Mode" } };
 static const OptionChoice AnisotropicModes[] = { { "0", "Original Behavior" }, { "2", NULL }, { "4", NULL }, { "8", NULL }, { "16", "16 (Recommended)" } };
@@ -92,10 +92,12 @@ static const OptionChoice FieldOfView[] = {
 };
 static const OptionChoice DocumentScale[] = { { "0", "Original Behavior" }, { "0.6", NULL }, { "0.7", NULL }, { "0.84", "0.84 - Console Value (Recommended)" }, { "1.0", NULL } };
 static const OptionChoice DocumentZoom[] = { { "1.0", "1.0 - Original Behavior" }, { "2.0", NULL }, { "3.0", "3.0 (Recommended)" }, { "4.0", NULL }, { "6.0", NULL } };
+static const OptionChoice ShadowOpacity[] = { { "1", "1 - Original Behavior" }, { "0.8", NULL }, { "0.5", "0.5 - Lighter (Recommended)" }, { "0.3", NULL }, { "0.1", NULL } };
 static const OptionChoice SoftShadowStrength[] = { { "0", "0 - Original Behavior (Sharp Shadows)" }, { "1", NULL }, { "2", "2 - Soft (Recommended)" }, { "3", NULL }, { "4", "4 - Very soft" } };
 static const OptionChoice ShadowDistance[] = { { "1.0", "1.0 - Original Behavior" }, { "1.5", NULL }, { "2.0", "2.0 (Recommended)" }, { "3.0", NULL }, { "4.0", NULL } };
 static const OptionChoice LodDistance[] = { { "0", "0 - always the full mesh" }, { "1.0", "1.0 - Original Behavior" }, { "2.0", NULL }, { "3.0", NULL } };
-static const OptionChoice CullingDistance[] = { { "0", "0 - Original Behavior" }, { "1.5", NULL }, { "2.0", "2.0 (Recommended)" }, { "3.0", NULL }, { "4.0", NULL } };
+static const OptionChoice CullingDistance[] = { { "0", "0 - Original Behavior" }, { "1.5", NULL }, { "2.0", NULL }, { "3.0", "3.0 (Recommended)" }, { "4.0", NULL } };
+static const OptionChoice CullingWindow[] = { { "0", "Automatic (Recommended)" }, { "1", "1 - Original Behavior" }, { "1.5", NULL } };
 static const OptionChoice BloomIntensity[] = { { "0.0", "0.0 - none" }, { "0.25", NULL }, { "0.5", NULL }, { "0.75", NULL }, { "1.0", "1.0 - Default" }, { "1.5", NULL }, { "2.0", NULL }, { "3.0", NULL }, { "4.0", NULL } };
 static const OptionChoice Saturation[] = { { "0.0", "0.0 - grey" }, { "0.5", NULL }, { "0.75", NULL }, { "1.0", "1.0 - as the game has it" }, { "1.25", NULL }, { "1.5", NULL }, { "2.0", "2.0 - twice as vivid" } };
 static const OptionChoice Contrast[] = { { "0.8", NULL }, { "0.9", NULL }, { "1.0", "1.0 - as the game has it" }, { "1.1", NULL }, { "1.2", NULL }, { "1.3", NULL } };
@@ -132,9 +134,11 @@ static const struct { const char *Key; int Games; const OptionChoice *Choices; i
     Entry("fDocumentsScale", ForBoth, DocumentScale),
     Entry("fDocumentsZoom", ForBoth, DocumentZoom),
     Entry("fSoftShadows", ForBoth, SoftShadowStrength),
+    Entry("fShadowOpacity", ForPIH, ShadowOpacity),
     Entry("fShadowRenderDistance", ForBoth, ShadowDistance),
     Entry("fLODRenderDistance", ForBoth, LodDistance),
     Entry("fCullingRenderDistance", ForPIH, CullingDistance),
+    Entry("fCullingWindowWidth", ForPIH, CullingWindow),
     Entry("fBloomIntensity", ForPIH, BloomIntensity),
     Entry("fAmbientOcclusion", ForBoth, LightIntensity),
     Entry("fAmbientOcclusionRadius", ForBoth, OcclusionRadius),
@@ -360,7 +364,7 @@ int OptionSectionHidden(const char *Section) {
  * They stay in the file, and in it, untouched. */
 static const char *const HiddenKeys[] = { "sOutlineSkipFonts", "sReverbCycleKey", "iBindings", "iBindGroups", "sTtbLook",
     "iSwapSticks", "iInvertMoveX", "iInvertMoveY", "iControllerIconOffset",
-    "sReverbSounds", "iReverbShortSounds", "iFixVoiceEndDelay", "iFixSoundTailHold", "iEngineReverbThroughEax", "iAnalogWalk", "iEngineReverbBoost" };
+    "fSoftShadows", "sReverbSounds", "iReverbShortSounds", "iFixVoiceEndDelay", "iFixSoundTailHold", "iEngineReverbThroughEax", "iAnalogWalk", "iEngineReverbBoost" };
 
 int OptionHidden(const char *Key, GameId Game) {
     if (Game == GamePIH && strcmp(Key, "sReverb") == 0) return 1;       /* RiotFix puts the stone corridor on The Suffering whatever the file says */
@@ -372,6 +376,7 @@ int OptionHidden(const char *Key, GameId Game) {
  * everything in the folders under it. The rules are tried in order for a setting of the section named; the first whose text is in the key (or, with no text,
  * any key of that section) wins. A setting no rule takes is listed under its section's own name, and [AdvancedVideo]'s under "Graphics/Other". */
 static const struct { const char *Section; const char *Contains; const char *Path; } Categories[] = {
+    { "AdvancedVideo", "Fresnel",             "Graphics/Fresnel" },
     { "AdvancedVideo", "Anisotropic",         "Video" },
     { "AdvancedVideo", "Shadow",              "Graphics/Shadows" },
     { "AdvancedVideo", "AmbientOcclusion",    "Graphics/Ambient Occlusion" },
@@ -382,8 +387,8 @@ static const struct { const char *Section; const char *Contains; const char *Pat
     { "AdvancedVideo", "MSAA",                "Graphics/Anti-Aliasing" },
     { "AdvancedVideo", "LODRender",           "Graphics/Distance and Detail" },
     { "AdvancedVideo", "CullingRender",       "Graphics/Distance and Detail" },
-    { "AdvancedVideo", "RenderAllPortals",    "Graphics/Distance and Detail" },
-    { "Fog",           NULL,                  "Graphics/Fog" },
+    { "AdvancedVideo", "CullingWindow",       "Graphics/Distance and Detail" },
+    { "Fog",           NULL,                  "Graphics/Volumetric Fog" },
     { "Particles",     NULL,                  "Graphics/Particles" },
     { "Water",         NULL,                  "Graphics/Water" },
 };

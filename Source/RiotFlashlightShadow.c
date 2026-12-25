@@ -22,6 +22,7 @@
 #include <d3d9.h>
 
 #define LookupSampler 15
+#define NearSampler 14   /* 0.6.76a */
 enum { MostDraws = 400, MostLogLines = 40 };
 static float NearCut = 1.0f;   /* 0.6.67s: [Debug] fShadowMapNear, metres: what is closer to the light than this is not in the map (0 = the plane's own Far / 60; 0.6.67t: default 1) */
 static int ViewSize = 320;   /* 0.6.67m: the side in pixels of the map shown in the corner (the window's page changes it) */
@@ -74,12 +75,29 @@ static int InlineCleared, ForceNext;
 /* Two maps: this frame's draws go into MapTexture[Cur] while the pixel shaders read the other, the one the previous frame finished (Complete once there is one). */
 static IDirect3DTexture9 *MapTexture[2];
 static IDirect3DSurface9 *MapSurface[2], *DepthSurface;
+/* 0.6.76a, the near cascade ([AdvancedVideo] iFlashlightShadowCascade): a second pair of maps seen through a narrower angle (the same apex, the clip x and y times NearScale), drawn with the
+ * same draws; the pixel shaders read it (sampler 14) where a pixel falls inside it and the full one (sampler 15) elsewhere. CascadeUsed: the shader of the flashlight (0) and of the mask (1)
+ * that RiotPixelLight really runs knows the near map. */
+static IDirect3DTexture9 *NearTexture[2];
+static IDirect3DSurface9 *NearSurface[2], *NearDepth;
+static int Cascade, CascadeUsed[2];
+static float NearAngle = 15.0f, NearLimit = 0.92f;   /* NearLimit: up to this share of the near map's width it is read (0.6.76b: live) */
+static float BlendedRefLive;   /* 0.6.76b: BlendedRef as the window's slider holds it */
+/* How many times finer the near map is: the full map's tan(half angle) over the near one's, at least 1.25 (a near map as wide as the full one is no use) and at most 8. */
+static double NearScaleNow(void) {
+    const double Rad = 3.14159265358979 / 180.0;
+    double K = tan((double)HalfAngle * Rad) / tan((double)NearAngle * Rad);
+    if (!(K >= 1.25)) K = 1.25;
+    if (K > 8.0) K = 8.0;
+    return K;
+}
 static int Cur, Complete, Lookup, ShowCorner;
 static int ProbeWanted;   /* 0.6.61m: [Debug] iShadowProbe. The probe reads the vertices of some draws every 300 frames and cost a hitch of about 30 ms each time, in play */
 static float LookupBias = 100.0f;
 static unsigned Blended, LookupDraws, OffCamera, OffLookups, NoUp, UpNear, UpMid, UpFar, DrawLogsLeft, FramesLogged;
 static unsigned PreviousPoseDraws, NoCameraDraws, MaskDraws, OffMask;   /* 0.6.51g: the cone's mask draws of a frame, and those kept out for another camera */
-static int FilterUsed;   /* 0, 1 or 2: the shader the flashlight really runs */
+static int FilterUsed, MaskFilterUsed;   /* 0 to 4: the shader the flashlight really runs, and the one the cone's mask runs (3 = PCSS, 0.6.71; 4 = rotated 16-tap disc, 0.6.75a) */
+static float PcssLightSize = 0.08f, PcssSearch = 12.0f;   /* 0.6.71: [AdvancedVideo] fFlashlightPcssLightSize (metres) and fFlashlightPcssSearch (texels, half the width of the blocker search) */
 static float LookupSlope = 1.0f;
 static float GrazingCosine = 0.2f;   /* 0.6.61p: [AdvancedVideo] fShadowGrazing, the smallest cosine the slope term uses (c11.w); it was always 0.2 */
 static float SlopePercent = 100.0f;   /* 0.6.61n: [AdvancedVideo] iShadowSlope as the window sets it; LookupSlope is the same as a fraction */
@@ -92,9 +110,12 @@ int RiotFlashlightShadowWanted(void) { return Wanted; }
 float RiotFlashlightShadowHalfAngle(void) { return HalfAngle; }   /* 0.6.67f: the half angle in degrees the depth map covers, for the light wireframe */
 int RiotFlashlightShadowFilterWanted(void) {
     const int Filter = IniInt("AdvancedVideo", "FlashlightShadowFilter", 1);   /* 0.6.56y: 1 (2 x 2 texels weighted) by default, was 2 (4 x 4) */
-    return Filter < 0 ? 0 : Filter > 2 ? 2 : Filter;
+    return Filter < 0 ? 0 : Filter > 4 ? 4 : Filter;
 }
 void RiotFlashlightShadowFilterUsed(int Filter) { FilterUsed = Filter; }
+void RiotFlashlightShadowMaskFilterUsed(int Filter) { MaskFilterUsed = Filter; }
+int RiotFlashlightShadowCascadeWanted(void) { return Cascade; }   /* 0.6.76a */
+void RiotFlashlightShadowCascadeUsed(int Class, int On) { if (Class == 0 || Class == 1) CascadeUsed[Class] = On; }
 static int Held;
 int RiotFlashlightShadowBusy(void) { return Busy || Held; }
 void RiotFlashlightShadowHold(int On) { Held = On; }   /* another module is drawing on the device (the bloom): the watchers leave the states alone */
@@ -103,7 +124,7 @@ void RiotFlashlightShadowStart(void *D3D) {
     Device = (IDirect3DDevice9 *)D3D;
     Mode = IniInt("Debug", "ShadowMap", 0);
     Lookup = IniInt("AdvancedVideo", "FlashlightDynamicShadow", 0);
-    LookupBias = (float)IniInt("AdvancedVideo", "ShadowBias", 100);
+    LookupBias = (float)IniInt("AdvancedVideo", "ShadowBias", 400);
     SlopePercent = (float)IniInt("AdvancedVideo", "ShadowSlope", 100);
     GrazingCosine = IniFloat("AdvancedVideo", "ShadowGrazing", 0.2f);
     MapSize = IniInt("AdvancedVideo", "DynamicShadowsResolution", 1024);   /* 0.6.67b: one key for the characters' shadow textures and this map (was FlashlightShadowSize) */
@@ -122,13 +143,28 @@ void RiotFlashlightShadowStart(void *D3D) {
     if (!(HalfAngle >= 15.0f)) HalfAngle = 15.0f;
     if (HalfAngle > 80.0f) HalfAngle = 80.0f;
     Log("[shadowmap] flashlight depth map %dx%d, half angle %.1f degrees (iDynamicShadowsResolution, fFlashlightShadowAngle)", MapSize, MapSize, (double)HalfAngle);
+    Cascade = IniInt("AdvancedVideo", "FlashlightShadowCascade", 0) != 0;   /* 0.6.76a */
+    NearAngle = IniFloat("AdvancedVideo", "FlashlightShadowNearAngle", 15.0f);
+    if (!(NearAngle >= 5.0f)) NearAngle = 5.0f;
+    if (NearAngle > 80.0f) NearAngle = 80.0f;
+    NearLimit = IniFloat("AdvancedVideo", "FlashlightShadowNearLimit", 0.92f);
+    if (!(NearLimit >= 0.5f)) NearLimit = 0.5f;
+    if (NearLimit > 1.0f) NearLimit = 1.0f;
+    if (Cascade) Log("[shadowmap] [AdvancedVideo] FlashlightShadowCascade=1: a second depth map of %dx%d seen through a half angle of %.1f degrees (fFlashlightShadowNearAngle), %.2f times finer, read where a pixel falls inside it (filters 1, 2 and 4)", MapSize, MapSize, (double)NearAngle, NearScaleNow());
     if (!(GrazingCosine >= 0.01f)) GrazingCosine = 0.01f;
     if (GrazingCosine > 0.5f) GrazingCosine = 0.5f;
     LookupSlope = SlopePercent / 100.0f;
     FilterSpread = IniFloat("AdvancedVideo", "FlashlightShadowSpread", 2.0f);
     if (FilterSpread < 1.0f) FilterSpread = 1.0f;
     if (FilterSpread > 8.0f) FilterSpread = 8.0f;
-    Log("[shadowmap] [AdvancedVideo] FlashlightShadowSpread=%.2f: texels between the taps of the soft (4 x 4) filter, used with FlashlightShadowFilter=2 only", FilterSpread);
+    Log("[shadowmap] [AdvancedVideo] FlashlightShadowSpread=%.2f: texels between the taps of the soft (4 x 4) filter (FlashlightShadowFilter=2), or the radius of the rotated disc (FlashlightShadowFilter=4)", FilterSpread);
+    PcssLightSize = IniFloat("AdvancedVideo", "FlashlightPcssLightSize", 0.08f);
+    PcssSearch = IniFloat("AdvancedVideo", "FlashlightPcssSearch", 12.0f);
+    if (!(PcssLightSize >= 0.0f)) PcssLightSize = 0.0f;
+    if (PcssLightSize > 1.0f) PcssLightSize = 1.0f;
+    if (!(PcssSearch >= 3.0f)) PcssSearch = 3.0f;
+    if (PcssSearch > 48.0f) PcssSearch = 48.0f;
+    if (RiotFlashlightShadowFilterWanted() == 3) Log("[shadowmap] [AdvancedVideo] FlashlightShadowFilter=3 (PCSS): light size %.3f m, blocker search %.1f texels each way (the widest penumbra is twice that)", (double)PcssLightSize, (double)PcssSearch);
     ShowCorner = Mode > 0;
     ProbeWanted = IniInt("Debug", "ShadowProbe", 0);
     ReadSkipSizes();
@@ -139,12 +175,23 @@ void RiotFlashlightShadowStart(void *D3D) {
     BlendedRef = IniInt("AdvancedVideo", "FlashlightShadowBlendedRef", 2);
     if (BlendedRef < 0) BlendedRef = 0;
     if (BlendedRef > 255) BlendedRef = 255;
+    BlendedRefLive = (float)BlendedRef;
+    if (Lookup) RiotLiveRegister("Flashlight", "Flashlight shadow: alpha-test reference from which a blended draw casts (0 = none)", "AdvancedVideo", "iFlashlightShadowBlendedRef", &BlendedRefLive, 0.0f, 255.0f, BlendedRefLive);   /* 0.6.76b */
     Log("[shadowmap] [AdvancedVideo] FlashlightShadowBlendedRef=%d: %s", BlendedRef, BlendedRef ? "a blended draw whose alpha test is greater with this reference or more, and whose texture the depth pass holds, is drawn into the map with its alpha (leaves, chain-link); the others stay out" : "every blended draw stays out of the map");
-    if (Lookup) RiotLiveRegister("Shadows", "Flashlight shadow map half angle (degrees it covers)", "AdvancedVideo", "fFlashlightShadowAngle", &HalfAngle, 15.0f, 80.0f, HalfAngle);   /* 0.6.61r */
-    if (Lookup) RiotLiveRegister("Shadows", "Flashlight shadow grazing limit (smallest cosine)", "AdvancedVideo", "fShadowGrazing", &GrazingCosine, 0.01f, 0.5f, GrazingCosine);   /* 0.6.61p */
-    if (Lookup) RiotLiveRegister("Shadows", "Flashlight shadow slope (% of a texel per unit of slope)", "AdvancedVideo", "iShadowSlope", &SlopePercent, 0.0f, 500.0f, SlopePercent);   /* 0.6.61n */
-    if (Lookup) RiotLiveRegister("Shadows", "Flashlight shadow filter spread (texels; filter 2 only)", "AdvancedVideo", "fFlashlightShadowSpread", &FilterSpread, 1.0f, 8.0f, FilterSpread);
-    if (Lookup) RiotLiveRegister("Shadows", "Flashlight shadow depth threshold (game units)", "AdvancedVideo", "iShadowBias", &LookupBias, 0.0f, 4096.0f, LookupBias);   /* 0.6.61l: raise it if a farther reach makes the surfaces shade themselves in stripes */
+    if (Lookup) RiotLiveRegister("Flashlight", "Flashlight shadow map half angle (degrees it covers)", "AdvancedVideo", "fFlashlightShadowAngle", &HalfAngle, 15.0f, 80.0f, HalfAngle);   /* 0.6.61r */
+    if (Lookup && Cascade) RiotLiveRegister("Flashlight", "Flashlight shadow near map half angle (degrees; the finer second map)", "AdvancedVideo", "fFlashlightShadowNearAngle", &NearAngle, 5.0f, 80.0f, NearAngle);   /* 0.6.76a */
+    if (Lookup) RiotLiveRegister("Flashlight", "Flashlight shadow grazing limit (smallest cosine)", "AdvancedVideo", "fShadowGrazing", &GrazingCosine, 0.01f, 0.5f, GrazingCosine);   /* 0.6.61p */
+    if (Lookup) RiotLiveRegister("Flashlight", "Flashlight shadow slope (% of a texel per unit of slope)", "AdvancedVideo", "iShadowSlope", &SlopePercent, 0.0f, 500.0f, SlopePercent);   /* 0.6.61n */
+    if (Lookup) RiotLiveRegister("Flashlight", "Flashlight shadow filter spread (texels; filters 2 and 4)", "AdvancedVideo", "fFlashlightShadowSpread", &FilterSpread, 1.0f, 8.0f, FilterSpread);
+    if (Lookup && Cascade) {   /* 0.6.76b */
+        RiotLiveRegisterSwitch("Flashlight", "Flashlight near map on (the second, finer depth map)", "AdvancedVideo", "iFlashlightShadowCascade", &Cascade, Cascade);
+        RiotLiveRegister("Flashlight", "Flashlight near map: share of its width that is read", "AdvancedVideo", "fFlashlightShadowNearLimit", &NearLimit, 0.5f, 1.0f, NearLimit);
+    }
+    if (Lookup) {   /* 0.6.71: PCSS; 0.6.76b: the sliders are there whatever the filter, they act when it is 3 */
+        RiotLiveRegister("Flashlight", "PCSS light size (metres): bigger = softer penumbra", "AdvancedVideo", "fFlashlightPcssLightSize", &PcssLightSize, 0.0f, 1.0f, PcssLightSize);
+        RiotLiveRegister("Flashlight", "PCSS search and widest penumbra (texels)", "AdvancedVideo", "fFlashlightPcssSearch", &PcssSearch, 3.0f, 48.0f, PcssSearch);
+    }
+    if (Lookup) RiotLiveRegister("Flashlight", "Flashlight shadow depth threshold (game units)", "AdvancedVideo", "iShadowBias", &LookupBias, 0.0f, 4096.0f, LookupBias);   /* 0.6.61l: raise it if a farther reach makes the surfaces shade themselves in stripes */
     if (Lookup) {
         if (Mode == 0) Mode = 3;
         if (Mode != 3) { Log("[shadowmap] [AdvancedVideo] FlashlightDynamicShadow=1 needs [Debug] ShadowMap=0 or 3 (the flashlight's view drawn at once): the lookup is off"); Lookup = 0; }
@@ -450,20 +497,23 @@ static void ReadSkipSizes(void) {
 /* 0.6.51o (measurement): what the game does when it draws the object itself under the flashlight (the pass after the mask: blend destination alpha x source + one x destination).
  * Kept by geometry (vertex buffer, index buffer, base, start, count), the same numbers the mask draw of that object has, so the dump can say which texture an occluder wears and whether the
  * game alpha-tests it. Nothing here changes a draw. */
-typedef struct { const void *Vertices, *Indices; INT Base; UINT Start, Count; DWORD Format, Width, Height, Levels, AlphaTest, AlphaFunc, AlphaRef, SourceBlend, DestBlend; unsigned Used, LastFrame; IDirect3DBaseTexture9 *Texture; DWORD Sampler[5]; IDirect3DVertexBuffer9 *Uv; UINT UvOffset, UvStride; } Consumer;   /* Uv: the buffer of stream 2, where the game keeps TEXCOORD0 (0.6.51v, from the declaration tables of SufferingTTB.rfl: s0 position, s1 normal, s2 texcoord, s3 colour) */   /* Texture is held (managed textures only) so the depth pass can read its alpha */
+typedef struct { const void *Vertices, *Indices; INT Base; UINT Start, Count; DWORD Kind, Format, Width, Height, Levels, AlphaTest, AlphaFunc, AlphaRef, SourceBlend, DestBlend; unsigned Used, LastFrame; IDirect3DBaseTexture9 *Texture; DWORD Sampler[5]; IDirect3DVertexBuffer9 *Uv; UINT UvOffset, UvStride; } Consumer;   /* Uv: the buffer of stream 2, where the game keeps TEXCOORD0 (0.6.51v, from the declaration tables of SufferingTTB.rfl: s0 position, s1 normal, s2 texcoord, s3 colour) */   /* Texture is held (managed textures only) so the depth pass can read its alpha */
 enum { ConsumerSlots = 4096 };
 static Consumer Consumers[ConsumerSlots];
 static unsigned ConsumerDraws, ConsumerAlphaTest, ConsumerNoTexture;
-static unsigned ConsumerHash(const void *V, const void *I, INT Base, UINT Start, UINT Count) {
-    unsigned H = (unsigned)(size_t)V * 2654435761u; H ^= (unsigned)(size_t)I * 40503u; H ^= (unsigned)Base * 97u + Start * 31u + Count * 7919u;
+/* 0.6.70ae: Kind 0 is the game's lit pass of a geometry (blend destination alpha x source + one x destination), Kind 1 its cut-out pass (blend source alpha x source + inverse source alpha x destination, alpha test).
+ * A wall with a painted sign or a blood decal is drawn twice with the same geometry, and the two passes wear different textures; they were one record (the last pass won), so the opaque wall was cut with the decal's
+ * alpha (the 0.6.70ad dump: draws 25 to 28, opaque, cut with a DXT5 texture, and draws 38 to 41, the same 49 vertices x 92 primitives, blended). */
+static unsigned ConsumerHash(const void *V, const void *I, INT Base, UINT Start, UINT Count, DWORD Kind) {
+    unsigned H = (unsigned)(size_t)V * 2654435761u; H ^= (unsigned)(size_t)I * 40503u; H ^= (unsigned)Base * 97u + Start * 31u + Count * 7919u + Kind * 15731u;
     return (H ^ (H >> 15)) % ConsumerSlots;
 }
-static Consumer *ConsumerFind(const void *V, const void *I, INT Base, UINT Start, UINT Count, int Make) {
-    unsigned At = ConsumerHash(V, I, Base, Start, Count);
+static Consumer *ConsumerFind(const void *V, const void *I, INT Base, UINT Start, UINT Count, DWORD Kind, int Make) {
+    unsigned At = ConsumerHash(V, I, Base, Start, Count, Kind);
     for (int Probe = 0; Probe < 16; Probe++, At = (At + 1) % ConsumerSlots) {
         Consumer *const C = &Consumers[At];
-        if (C->Used && C->Vertices == V && C->Indices == I && C->Base == Base && C->Start == Start && C->Count == Count) return C;
-        if (!C->Used) { if (!Make) return NULL; C->Used = 1; C->Vertices = V; C->Indices = I; C->Base = Base; C->Start = Start; C->Count = Count; return C; }
+        if (C->Used && C->Kind == Kind && C->Vertices == V && C->Indices == I && C->Base == Base && C->Start == Start && C->Count == Count) return C;
+        if (!C->Used) { if (!Make) return NULL; C->Used = 1; C->Kind = Kind; C->Vertices = V; C->Indices = I; C->Base = Base; C->Start = Start; C->Count = Count; return C; }
     }
     return NULL;
 }
@@ -489,7 +539,7 @@ void RiotFlashlightShadowNoteConsumer(void *D3D, INT Base, UINT Start, UINT Coun
     IDirect3DVertexBuffer9 *V = NULL; IDirect3DIndexBuffer9 *I = NULL; UINT Offset = 0, Stride = 0;
     if (FAILED(IDirect3DDevice9_GetStreamSource(Self, 0, &V, &Offset, &Stride)) || !V) return;
     IDirect3DDevice9_GetIndices(Self, &I);
-    Consumer *const C = ConsumerFind(V, I, Base, Start, Count, 1);
+    Consumer *const C = ConsumerFind(V, I, Base, Start, Count, CutOut ? 1 : 0, 1);
     IDirect3DVertexBuffer9_Release(V);
     if (I) IDirect3DIndexBuffer9_Release(I);
     if (!C) return;
@@ -557,9 +607,16 @@ static const void *CutUv;   /* the consumer whose stream 2 the replay of a cut d
 typedef struct { IDirect3DBaseTexture9 *Texture; IDirect3DVertexBuffer9 *Uv; UINT UvOffset, UvStride; DWORD Sampler[5]; } StageZero;
 static const D3DSAMPLERSTATETYPE StageZeroKinds[5] = { D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER, D3DSAMP_MIPFILTER, D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV };
 /* The consumer the game drew this geometry with, when the alpha test can be copied (function greater, a texture we hold); NULL otherwise. */
-static const Consumer *CutWear(const Recorded *R) {
+/* 0.6.70ae: an opaque draw (the game has no blending on) is cut only with its own lit pass's texture (Kind 0); a blended one (the fence, the cone's mask) with its cut-out pass's (Kind 1), or the lit pass's when it has none. */
+static const Consumer *CutFind(const Recorded *R, int Blended) {
+    const Consumer *C = NULL;
+    if (Blended) C = ConsumerFind(R->Vertices, R->Indices, R->Base, R->Start, R->Count, 1, 0);
+    if (!C) C = ConsumerFind(R->Vertices, R->Indices, R->Base, R->Start, R->Count, 0, 0);
+    return C;
+}
+static const Consumer *CutWear(const Recorded *R, int Blended) {
     if (!AlphaCut || !DepthVertexCut || !DepthPixelCut || !R->Indexed) return NULL;
-    const Consumer *const C = ConsumerFind(R->Vertices, R->Indices, R->Base, R->Start, R->Count, 0);
+    const Consumer *const C = CutFind(R, Blended);
     if (!C) { CutNoTexture++; CutWhy[0]++; return NULL; }
     if (!C->Texture) { CutNoTexture++; CutWhy[1]++; return NULL; }
     if (!C->AlphaTest || C->AlphaFunc != D3DCMP_GREATER) { CutNoTexture++; CutWhy[2]++; return NULL; }
@@ -940,7 +997,7 @@ static void NoteDump(const Recorded *R, unsigned Index, char Fate, int Cut) {
     DumpList[DumpCount].Class = R->Forced; DumpList[DumpCount].Fate = Fate;
     memcpy(DumpList[DumpCount].Live, LiveState, sizeof LiveState);
     DumpList[DumpCount].X = R->Matrix[0][3]; DumpList[DumpCount].Y = R->Matrix[1][3]; DumpList[DumpCount].W = R->Matrix[3][3];
-    const Consumer *const C = ConsumerFind(R->Vertices, R->Indices, R->Base, R->Start, R->Count, 0);
+    const Consumer *const C = CutFind(R, 1);
     DumpList[DumpCount].HaveConsumer = C != NULL; DumpList[DumpCount].Cut = Cut;
     if (C) DumpList[DumpCount].Seen = *C;
     DumpCount++;
@@ -1058,6 +1115,9 @@ static void ReleaseResources(void) {
     for (int I = 0; I < 2; I++) if (MapSurface[I]) { IDirect3DSurface9_Release(MapSurface[I]); MapSurface[I] = NULL; }
     if (DepthSurface) { IDirect3DSurface9_Release(DepthSurface); DepthSurface = NULL; }
     for (int I = 0; I < 2; I++) if (MapTexture[I]) { IDirect3DTexture9_Release(MapTexture[I]); MapTexture[I] = NULL; }
+    for (int I = 0; I < 2; I++) if (NearSurface[I]) { IDirect3DSurface9_Release(NearSurface[I]); NearSurface[I] = NULL; }
+    if (NearDepth) { IDirect3DSurface9_Release(NearDepth); NearDepth = NULL; }
+    for (int I = 0; I < 2; I++) if (NearTexture[I]) { IDirect3DTexture9_Release(NearTexture[I]); NearTexture[I] = NULL; }
     Complete = 0; Cur = 0;
 }
 
@@ -1081,6 +1141,22 @@ static int CreateResources(void) {
         if (SUCCEEDED(IDirect3DDevice9_CreateDepthStencilSurface(Device, MapSize, MapSize, Formats[I], D3DMULTISAMPLE_NONE, 0, TRUE, &DepthSurface, NULL)))
             Log("[shadowmap] depth buffer format %d", (int)Formats[I]);
     if (!DepthSurface) { Log("[shadowmap] no depth buffer could be made"); return 0; }
+    if (Cascade) {   /* 0.6.76a: not fatal; without them the cascade is off and the full map alone is read */
+        D3DSURFACE_DESC Desc;
+        int Made = 1;
+        if (FAILED(IDirect3DSurface9_GetDesc(DepthSurface, &Desc))) Made = 0;
+        for (int I = 0; I < 2 && Made; I++) {
+            if (FAILED(IDirect3DDevice9_CreateTexture(Device, MapSize, MapSize, 1, D3DUSAGE_RENDERTARGET, D3DFMT_R32F, D3DPOOL_DEFAULT, &NearTexture[I], NULL))) Made = 0;
+            else IDirect3DTexture9_GetSurfaceLevel(NearTexture[I], 0, &NearSurface[I]);
+        }
+        if (Made && FAILED(IDirect3DDevice9_CreateDepthStencilSurface(Device, MapSize, MapSize, Desc.Format, D3DMULTISAMPLE_NONE, 0, TRUE, &NearDepth, NULL))) Made = 0;
+        if (!Made) {
+            for (int I = 0; I < 2; I++) { if (NearSurface[I]) { IDirect3DSurface9_Release(NearSurface[I]); NearSurface[I] = NULL; } if (NearTexture[I]) { IDirect3DTexture9_Release(NearTexture[I]); NearTexture[I] = NULL; } }
+            if (NearDepth) { IDirect3DSurface9_Release(NearDepth); NearDepth = NULL; }
+            Cascade = 0;
+            Log("[shadowmap] the near map could not be made (a render target or a depth buffer was refused): the cascade is off");
+        } else Log("[shadowmap] the near map (R32F %dx%d, two of them) and its depth buffer were made", MapSize, MapSize);
+    }
     if (!DepthVertex) {
         Result = IDirect3DDevice9_CreateVertexShader(Device, (const DWORD *)RiotShaderDepthVertex, &DepthVertex);
         Log("[shadowmap] vertex shader of the depth pass (vs_1_1, %u dwords): 0x%08lX", RiotShaderDepthVertexDwords, (unsigned long)Result);
@@ -1357,7 +1433,7 @@ static void ProbeEndOfFrame(unsigned Shown) {
  * the rule above kept them out of the map. Needs the consumer (the game's own draw of the same geometry, so the texture is held) and a reference of [AdvancedVideo] FlashlightShadowBlendedRef or more. */
 static int BlendedAdmitted(const Recorded *R) {
     if (!BlendedRef) return 0;
-    const Consumer *const C = CutWear(R);
+    const Consumer *const C = CutWear(R, 1);
     return C != NULL && (int)C->AlphaRef >= BlendedRef;
 }
 /* 0.6.67r: the terrain is drawn by the engine's layer loop (FUN_004994f0): a base layer and distance-faded layers over it, all with the blend states on. The log of 0.6.67q showed the base layer's draws (72 vertices x 144
@@ -1464,7 +1540,17 @@ static void ReplayInlineWork(const Recorded *R) {
         Note(StepSetDepth, IDirect3DDevice9_SetDepthStencilSurface(Device, DepthSurface));
         Note(StepSetViewport, IDirect3DDevice9_SetViewport(Device, &Whole));
         Note(StepSetStates, SetReplayStates(Far));   /* before the Clear, which obeys the scissor test */
-        if (!InlineCleared) { Note(StepClear, IDirect3DDevice9_Clear(Device, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFFFFFFFF, 1.0f, 0)); InlineCleared = 1; }
+        const int NearOn = Cascade && NearTexture[0] && NearTexture[1] && NearDepth && (CascadeUsed[0] || CascadeUsed[1]);   /* 0.6.76a */
+        if (!InlineCleared) {
+            Note(StepClear, IDirect3DDevice9_Clear(Device, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFFFFFFFF, 1.0f, 0)); InlineCleared = 1;
+            if (NearOn) {   /* the near map is cleared with the full one: a frame in which nothing is drawn leaves both lit */
+                Note(StepSetTarget, IDirect3DDevice9_SetRenderTarget(Device, 0, NearSurface[Cur]));
+                Note(StepSetDepth, IDirect3DDevice9_SetDepthStencilSurface(Device, NearDepth));
+                Note(StepClear, IDirect3DDevice9_Clear(Device, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFFFFFFFF, 1.0f, 0));
+                Note(StepSetTarget, IDirect3DDevice9_SetRenderTarget(Device, 0, MapSurface[Cur]));
+                Note(StepSetDepth, IDirect3DDevice9_SetDepthStencilSurface(Device, DepthSurface));
+            }
+        }
         int Skip = 0;   /* a blended draw (light shafts, glass, smoke) lets the light through: it is not an occluder */
         for (int I = 0; I < StatesTouched; I++) if (TouchedStates[I] == D3DRS_ALPHABLENDENABLE && Game.States[I]) Skip = 1;
         NoteSize(R->Forced ? 1 : 0, R->NumVertices, R->Count, !OnCamera);
@@ -1477,11 +1563,22 @@ static void ReplayInlineWork(const Recorded *R) {
         else if (SoloOn && !((R->Forced ? 1 : 0) == SoloClass && R->NumVertices == SoloVertices && R->Count == SoloPrimitives)) { SkippedBySize++; Fate = 's'; }   /* 0.6.67m: solo */
         else if (SoloLightLeaves(R)) { SkippedBySize++; Fate = 's'; }   /* 0.6.67n: solo light */
         else {
-            const Consumer *const Wear = CutWear(R);
+            const Consumer *const Wear = CutWear(R, Skip);
             StageZero Old;
             if (Wear) CutBegin(Wear, &Old);
             ProbeDraw(R, Full, Far);
             DrawRecorded(R, Full, Mode != 5);
+            if (NearOn) {   /* 0.6.76a: the same draw into the near map: the clip x and y times k, the same depth */
+                Matrix FullNear;
+                const double K = NearScaleNow();
+                memcpy(FullNear, Full, sizeof FullNear);
+                for (int C = 0; C < 4; C++) { FullNear[0][C] *= K; FullNear[1][C] *= K; }
+                Note(StepSetTarget, IDirect3DDevice9_SetRenderTarget(Device, 0, NearSurface[Cur]));
+                Note(StepSetDepth, IDirect3DDevice9_SetDepthStencilSurface(Device, NearDepth));
+                DrawRecorded(R, FullNear, Mode != 5);
+                Note(StepSetTarget, IDirect3DDevice9_SetRenderTarget(Device, 0, MapSurface[Cur]));
+                Note(StepSetDepth, IDirect3DDevice9_SetDepthStencilSurface(Device, DepthSurface));
+            }
             if (Wear) CutEnd(&Old);
             Cut = Wear != NULL;
             if (Skip && !R->Forced) { BlendedLetIn++; Fate = 'a'; }   /* 0.6.56v */
@@ -1508,7 +1605,10 @@ static void ReplayInline(const Recorded *R) { const unsigned Old = FpuRaise(); R
 static int LookupWork(int Class, void *D3D, const float *Rows, const float Light[3], const float Direction[3], float Falloff, float *Out) {
     memset(Out, 0, sizeof(float) * 24);   /* Out is six vectors, c8 to c13 */
     /* c13 = (1 / map size, 1 / the spread of the soft filter (0.6.51z; 1 otherwise), map size, 1 / the square of the sum of the filter's weights) */
-    Out[20] = 1.0f / (float)MapSize; Out[21] = FilterUsed == 2 ? 1.0f / FilterSpread : 1.0f; Out[22] = (float)MapSize; Out[23] = FilterUsed == 2 ? 1.0f / 9.0f : 1.0f;
+    const int Used = Class == 1 ? MaskFilterUsed : FilterUsed;
+    /* 0.6.71, PCSS (Used 3): c10.w = the search step (the search is 3 steps wide, so half of it is 1.5 steps) and the widest spread, c13.y = K (set below, once the reach is known; 0 gives the narrowest), c13.w = 1 / 9 */
+    Out[20] = 1.0f / (float)MapSize; Out[21] = Used == 2 ? 1.0f / FilterSpread : Used == 3 ? 0.0f : Used == 4 ? FilterSpread : 1.0f; Out[22] = (float)MapSize; Out[23] = Used == 4 ? 1.0f / 16.0f : Used >= 2 ? 1.0f / 9.0f : 1.0f;   /* 0.6.75a: filter 4 takes the disc's radius in texels (c13.y) and 1 / 16 */
+    if (Used == 3) { Out[11] = PcssSearch / 1.5f; if (Out[11] < 1.0f) Out[11] = 1.0f; }
     Out[8] = 0.5f; Out[9] = -0.5f; Out[10] = 1.0f; Out[15] = GrazingCosine;   /* c11.w stays above zero: the shader divides by it */
     if (!Lookup || !Complete || Failed || !MapTexture[Cur ^ 1] || !D3D) return 0;
     IDirect3DDevice9 *const Self = (IDirect3DDevice9 *)D3D;
@@ -1539,6 +1639,7 @@ static int LookupWork(int Class, void *D3D, const float *Rows, const float Light
     /* 0.6.51k: the bias is a number of the units The Suffering's world is made of (4096 to the metre). In Ties That Bind the unit is a metre (the cone reaches 15 of them), so the same number was 4096 times
      * too big there (100 was 100 metres: a surface was never in shadow). A mask draw having been seen tells which game this is. */
     const double BiasScale = ApexLearned ? 1.0 / 4096.0 : 1.0;
+    if (Used == 3) Out[21] = (float)((double)PcssLightSize * UnitsMetre() * (double)MapSize * Scale / (6.0 * Far));   /* the light's size in texels at the map's edge at one reach, over 3: see MakeSoftSpotLight.py */
     Out[12] = (float)(1.0 / Far); Out[13] = (float)(LookupBias * BiasScale / Far); Out[14] = (float)(SlopePercent / 100.0 * 2.0 / Scale / MapSize);
     IDirect3DDevice9_SetTexture(Self, LookupSampler, (IDirect3DBaseTexture9 *)MapTexture[Cur ^ 1]);
     IDirect3DDevice9_SetSamplerState(Self, LookupSampler, D3DSAMP_MINFILTER, D3DTEXF_POINT);
@@ -1548,6 +1649,25 @@ static int LookupWork(int Class, void *D3D, const float *Rows, const float Light
     IDirect3DDevice9_SetSamplerState(Self, LookupSampler, D3DSAMP_ADDRESSV, D3DTADDRESS_BORDER);
     IDirect3DDevice9_SetSamplerState(Self, LookupSampler, D3DSAMP_BORDERCOLOR, 0xFFFFFFFF);
     LookupDraws++;
+    return 1;
+}
+
+/* 0.6.76a: after a lookup that found a map, for a draw whose shader knows the near map: binds the near map the previous frame finished at sampler 14 and gives (k, 1, T, 1 / k): the
+ * scale of the position inside the near map, the scale outside it, the largest |x| or |y| of the full map's clip square the near map is used up to (92 % of what it covers, so the
+ * filter's taps stay inside it), and the inverse of k. 0 (Out = (1, 1, -1, 1): the full map everywhere) when there is no near map. */
+int RiotFlashlightShadowCascade(void *D3D, int Class, float Out[4]) {
+    Out[0] = 1.0f; Out[1] = 1.0f; Out[2] = -1.0f; Out[3] = 1.0f;
+    if (!Cascade || !CascadeUsed[Class == 1 ? 1 : 0] || !Complete || Failed || !NearTexture[Cur ^ 1] || !D3D) return 0;
+    IDirect3DDevice9 *const Self = (IDirect3DDevice9 *)D3D;
+    const double K = NearScaleNow();
+    Out[0] = (float)K; Out[2] = (float)((double)NearLimit / K); Out[3] = (float)(1.0 / K);
+    IDirect3DDevice9_SetTexture(Self, NearSampler, (IDirect3DBaseTexture9 *)NearTexture[Cur ^ 1]);
+    IDirect3DDevice9_SetSamplerState(Self, NearSampler, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+    IDirect3DDevice9_SetSamplerState(Self, NearSampler, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+    IDirect3DDevice9_SetSamplerState(Self, NearSampler, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    IDirect3DDevice9_SetSamplerState(Self, NearSampler, D3DSAMP_ADDRESSU, D3DTADDRESS_BORDER);
+    IDirect3DDevice9_SetSamplerState(Self, NearSampler, D3DSAMP_ADDRESSV, D3DTADDRESS_BORDER);
+    IDirect3DDevice9_SetSamplerState(Self, NearSampler, D3DSAMP_BORDERCOLOR, 0xFFFFFFFF);
     return 1;
 }
 
@@ -1596,9 +1716,13 @@ static void EndFrameWork(void *D3D, unsigned Frame) {
     (void)D3D;
     if (!Wanted || Failed || !Device) { Forget(); return; }
     LastFrame = Frame;
+    BlendedRef = (int)(BlendedRefLive + 0.5f);   /* 0.6.76b: live */
+    if (BlendedRef < 0) BlendedRef = 0;
+    if (BlendedRef > 255) BlendedRef = 255;
     if (Mode >= 3) {   /* the draws are already in the map */
         if (!InlineCleared) { Forget(); return; }
         if (ShowCorner) {
+            if (!CreateResources()) { Forget(); return; }   /* 0.6.70ak: a Reset releases the state block (and the map); the first frame after it got here with Block NULL and crashed in Capture */
             Busy = 1;
             Note(StepCapture, IDirect3DStateBlock9_Capture(Block));
             DrawCornerView();
@@ -1607,6 +1731,7 @@ static void EndFrameWork(void *D3D, unsigned Frame) {
             Busy = 0;
         }
         Complete = 1; Cur ^= 1;   /* the map just finished is the one the next frame's pixel shaders read */
+        IDirect3DDevice9_SetTexture(Device, NearSampler, NULL);
         IDirect3DDevice9_SetTexture(Device, LookupSampler, NULL);   /* 0.6.45i: sampler 15 still held the texture that is now this frame's render target */
         FramesShown++;
         if (LogLines < MostLogLines && (FramesShown <= 3 || FramesShown % 300 == 0)) {
@@ -1677,6 +1802,7 @@ static void EndFrameWork(void *D3D, unsigned Frame) {
 
     IDirect3DSurface9 *OldTarget = NULL, *OldDepth = NULL;
     D3DVIEWPORT9 OldViewport;
+    if (!CreateResources()) { Forget(); return; }   /* 0.6.70ak: as above, after a Reset the state block is gone until it is made again */
     Busy = 1;
     Note(StepCapture, IDirect3DStateBlock9_Capture(Block));
     Note(StepGetViewport, IDirect3DDevice9_GetViewport(Device, &OldViewport));

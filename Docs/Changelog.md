@@ -4,6 +4,331 @@ Everything RiotFix does in both games (The Suffering and Ties That Bind), by sub
 The technical detail (addresses, measurements, option names) lives in LEIAME, README and the rest of Docs/.
 No game file is changed: everything happens in memory while the game runs.
 
+## 0.6.78
+
+- Ties That Bind: the look of the PlayStation 2 version is back. The newsreel in the cinema at the start of the first level has the large blurred glow and the yellow tint again, and the rest of the game gets the game's own bloom. It was the game's own end-of-frame block (the bloom and what goes with it), skipped because of `[General] iLoadWaitMs=1`: with the game's own 200 ms the game turns its flag `DAT_00639EE8` on before it sets its renderer up (log: flag 1 and both full-screen targets at frame 1); with 1 the renderer was set up first, made no targets, and the whole block was skipped. New `[AdvancedVideo] iPostProcess` (default 1 in `RiotFix.TTB.ini`, 0 elsewhere; the key is ignored in The Suffering): RiotFix writes 1 into the flag when it starts, before the game sets its renderer up, so the loading stays fast and the game makes the targets itself (and again after a Reset). `RiotFix.TTB.ini` ships `iBloom=1` (the game's own bloom); 3 is RiotFix's own bloom and has not been compared in this game yet. The original game without RiotFix shows the same picture. Which code of the game turns the flag on is not found.
+- Ties That Bind: a guard for the crash at `SufferingTTB.exe+0x95175` (an access violation reading address 0xC, seen when an enemy grabs the character and the button sequence starts). Read from the dump: the model draw (FUN_00494FA0) takes each batch's material from the instance's material table and the table's entry was empty; the game's own readiness check (FUN_0044B2A0, FUN_0044B0C0) calls such a table "not ready", but it is not run for an instance that already has the bit 0x400 set. The draw of that instance is now skipped in that frame when an entry a batch asks for is empty (`[General] iMaterialGuard`, default 1; 0 = the game's own behaviour). The log gets `[materialguard]` lines (the first 20, then every 100th). Tried in play against a grab: no crash (the log was not checked for `[materialguard]` lines, so it is not known whether the guard fired); the cause (which release leaves the table empty) is not proven.
+- The default `fBloomThreshold` is 0.02 (it was 0.25) in the code, the three inis, the presets (the TTB ones carried 0.05) and the launcher's list; `fBloomIntensity` stays 1.0. The values the author tuned with the live settings.
+- Diagnostics, all off by default and only for finding things out: `[Debug] iLogRenderTargets` (a `[target]` line the first time each kind of render target or depth surface is asked of the device, with the game's address that asked; new file `RiotTargetLog.c`), `[Debug] iLogPostTargets` (`[post]` lines with the flag, the renderer and the two full-screen targets of Ties That Bind), `[Debug] iForcePostTargets` and `[Debug] iForcePostTargetsKey` (a test that calls the game's own `FUN_004A2150` once, at a frame or when a key is pressed; new file `RiotPostTargets.c`). Measured with them: `FUN_004A2330` (the end of the frame) leaves at once when the renderer's field `+0x118` is 0, and nothing below it runs, the game's bloom included; `FUN_004A2150` fills `+0x118` and `+0x11C` only if the flag is not 0 when the renderer's set-up (`FUN_004A0760`) runs.
+
+## 0.6.77
+- Ties That Bind: the ~5.3 s freeze before a level starts is the game's own polling, now shortened. The 0.6.77e log shows the game asking the loader for one resource after another and, after each, sleeping 200 ms (FUN_0050E750 at 0x469CBA, inside FUN_00469BC0) until the resource's state leaves 2, while the loader thread is idle with an empty queue: the resource is already loaded and the game sleeps out the rest of the step, about 26 times. The number 200 pushed for that call (a `push 200` in the code, found by its bytes) is changed to `[General] iLoadWaitMs` (default 1; 0 = the game's 200 ms). The first try (0.6.77f) redirected the call to a function of ours and crashed (log: access violation with the stack returning into the stack: the calling convention had been read wrong); no call is redirected any more. Nothing else in the wait is touched. The first game's FUN_00463D30 has the same 200 ms loop: not done yet.
+
+- Ties That Bind: the hang watch ([Debug] iHangSeconds) now looks at the resource loader and names what the game waits for. Ghidra: FUN_00469BC0 asks the loader (DAT_006392E8, method +0x10) for a resource and, for a request that must be done at once, sleeps 200 ms at a time until the resource's state leaves 2, with no limit (the first game's FUN_00463D30); the 5.2 to 5.3 s freeze of the level load is about 26 of those sleeps. Its two callers (0x469FCC, 0x469EE4) are redirected to write `[loader] thread N waited X ms for resource P_IIII` for any wait of 500 ms or more, and the `[hang]` dump says which resource the game is waiting for and for how long, followed by the loader's own state (queue, work event, lock) read at the first game's offsets, marked as unverified in this game. Nothing is changed in the game.
+
+- Ties That Bind: the models' loader gives the files in `mods` to the game, as in The Suffering (`mods\<folders>\<package>_<resource>\<chunk>.bin` or `<package>_<resource>.<chunk>.bin`). From the 0.6.77c log: the registration function is at `0x489700` (found by its instructions, seven chunk types checked), the stream the model readers get is the class `0x5EBF38`, the same as the texture reader's, and all 372 vertex chunks of the session are 2 + 16 bytes per vertex. Ids are not the same in the two games, so keep a game's `mods` files in that game's folder.
+
+- Ties That Bind: first step of the models' loader. `[Modding] iLogLoadedFiles=1` writes every model chunk the game reads (id, chunk type, size, first bytes) and `[Debug] iDumpChunks=1` writes their bytes to `RiotFix.Models\`, as in The Suffering. The registration function of the model readers is not known in this game, so it is found by its first instructions (`mov eax,[esp+4]; mov [eax+8],0x200`) and every instruction after it is checked as in the first game; if there is not exactly one such place, or anything differs, nothing is written and the log says what. Files in `mods` are not given to the game yet: the class of the stream its model readers get is not verified, and the log line `Models: the first stream a model reader gets has the vtable ...` (next to the new `Texture reader: the stream's class ...`) is what settles it. The vertex-chunk size check (2 + 16 per vertex) now applies to The Suffering only.
+
+- Ties That Bind: the culling window width (`fCullingWindowWidth`, 0 = automatic from the widescreen lens ratio, 1 = the game's) now works, with its live slider. Ghidra: TTB's `FUN_004C5710` is the box test (The Suffering's `FUN_004BA9F0`, calls at `0x4C006A` and `0x4BD0AD`) and `FUN_004C6FA0` the sphere test (`FUN_004BC770`, call at `0x4BD079`); the window layout is the same. The log says `Culling window width: automatic ...: 2/2 box tests, 1/1 sphere tests`.
+
+- Ties That Bind: the draw distance (`fCullingRenderDistance`, default 3) now reaches the distance cull of the objects that have a distance limit of their own, the same hook The Suffering has. Ghidra: TTB's `FUN_004959E0` is The Suffering's `FUN_00491970` (same shape, same `[object + 8]` bits and `[object + 0x74]`, cap `DAT_00639FD4`), called twice from `FUN_004973C0`. TTB has no multiplier variable to patch, so the other sites of The Suffering's draw distance (the fade, the limit given to the draw) are not ported yet; the 0.75 it reads is a constant shared with ten unrelated reads and is left alone. The log says `Draw distance x3.00 of the objects with a distance limit of their own (cap ...): 2/2 calls`.
+
+## 0.6.76c (test build)
+- The flashlight shadow's live sliders (angle, near map, spread, bias, slope, grazing, PCSS, blended reference) moved from the Shadows section to the Flashlight section of the window (Settings tab), where the flashlight's own sliders are.
+
+## 0.6.76b (test build)
+- More of the flashlight's shadow is live in the window (Shadows): the PCSS light size and search (now there whatever the filter; they act when it is 3), `iFlashlightShadowBlendedRef` (the alpha-test reference from which a blended draw casts, 0 = none), the near map on/off (when it was on at start) and the new `fFlashlightShadowNearLimit` (share of the near map's width that is read, was fixed at 0.92). The filter type (`iFlashlightShadowFilter`) still needs a restart: it chooses the shader.
+
+## 0.6.76a (test build)
+- The flashlight's shadow has a second depth map, the **near map** (`iFlashlightShadowCascade=1`, off by default; `fFlashlightShadowNearAngle`, default 15 degrees, live in the window). It is the same map seen through a narrower angle (same apex and axis), so it is finer by tan(`fFlashlightShadowAngle`) / tan(near angle) (at least 1.25 times, at most 8). Every occluder is drawn into both; a pixel inside the near map (up to 92 % of its width) is looked up in it, the rest of the picture in the full map as before. The bias's slope part is divided by the same factor in the near map, and with `iFlashlightShadowFilter=4` the disc's radius is multiplied by it, so the edge keeps the same softness on the surface and only the staircase goes. It costs a second pair of maps of `iDynamicShadowsResolution` and every occluder drawn twice.
+- Works with the filters 1, 2 and 4, in the flashlight's own shader and in the cone's mask (six new shaders, `*Near`, made by `Tools/MakeSoftSpotLight.py`); with 0 and 3 (PCSS) the key has no effect. Where the device refuses the shaders or the near map, the log says so and the full map alone is read, as before. The near map's numbers are in c6.z, c6.w, c7.z, c7.w (the flashlight's) and c3 (the mask's); sampler 14.
+- Not changed: the beam of the volumetric fog and the corner view read the full map only.
+- Removed the culling measurement of 0.6.75b to 0.6.75e (`[cullprobe]` lines); the live slider `fCullingWindowWidth` and the `[machine]` lines stay.
+
+## 0.6.75f (test build)
+- `fCullingWindowWidth` is now live in the window (Graphics): change it while standing still to compare the same view with 0 (automatic), 1 (the game's) and larger values, which is the only fair way to see what the setting lists. From the 0.6.75e log: every lost chunk in the sample is on the same side of the screen (none on the other), and most of the ones that need x3 or more are entirely behind the camera, so they are not what the hole at the right edge is made of.
+
+## 0.6.75e (test build)
+- The culling measurement now also writes, on each logged lost chunk, the twelve numbers of the matrix the game projects the chunk with (its x, y and w rows, translation included), so the chunk can be projected by hand and compared with the window. Read from the game's camera object (PIH only). Measurement only. What the Ghidra values showed: the two limits in the box test are plus and minus the largest float (no clamp) and the scale constant is 1.0, so the box test is a plain bounding rectangle of the eight projected corners.
+
+## 0.6.75d (test build)
+- The culling measurement of 0.6.75b/c logged only the first 60 lost chunks, all in the first frames of a level. Now it logs one in 25 of the chunks the automatic widening (x1.333) would not list, up to 300 over the whole session, and the totals by widening every 20000 lost tests. Measurement only.
+
+## 0.6.75c (test build)
+- The log now starts its report with the machine (`[machine]` lines): processor, memory, Windows version, graphics adapter and driver. Nothing else changes from 0.6.75b.
+
+## 0.6.75b (test build)
+- The scenery missing at the right edge (a piece of floor beside a door, seen with the culling window at x1.33 and x2, drawn at x4): measurement only, nothing in the game changes. With `[Debug] iTrace=1` the log counts, for every chunk the game's window test answers "outside", the smallest widening (x1.333, 1.5, 2, 3, 4, 8) that would have listed it, and writes the first 60 of them with the window (its six numbers) and the chunk's box or sphere (`[cullprobe]` lines). It tells how wide the window must be, and whether the lost chunks' window was the screen's own edge or a portal's.
+
+## 0.6.75a (test build)
+- The flashlight's shadow edge, a new type: `iFlashlightShadowFilter=4` (Rotated). Sixteen reads of the depth map on a disc (golden-angle spiral) whose radius is `fFlashlightShadowSpread` texels, the whole disc turned at a different angle on every pixel (the angle is a hash of the surface's texture coordinates, so the grain sticks to the wall and does not shimmer when the camera moves). The 4 x 4 type (2) has its taps on a grid, so a wide edge shows its steps; here the steps become a fine grain. The cone's mask (the world) uses the same disc. Same card requirement as type 2; a card that refuses it falls back to 2. Also in the launcher's Shadow Type list. Try `iDynamicShadowsResolution=2048`, `iFlashlightShadowFilter=4`, `fFlashlightShadowSpread` 2 to 3. Sixteen taps cost the same as type 2; the grain is the price of the wider edge, so a spread of 1.5 to 2 gives the cleanest result.
+
+## 0.6.74h (test build)
+- The freeze after a menu button (measurement only, nothing in the game changes): the hang dump now also reads, with ReadProcessMemory, what the game's screen-building wait loop (`Suffering.rfl`, `FUN_6DBBC3C0`) is waiting for: the screen object, its tree of parts with the ready bit of each, the group of six resources it needs, and the state of each resource's node in the texture manager (1 not loaded or failed, 2 requested, 3 loaded, with the data pointer), plus the object pool's size and free count. Lines start with `[hang]   screen`; they come in the first three dumps of a freeze and then every tenth. If no screen is being built the line says so, which rules this loop out. Only The Suffering.
+
+## 0.6.74g (test build)
+- The wall shadow of 0.6.74a to 0.6.74f is taken out again (the `iWallShadows`, `fWallShadowMargin`, `fWallShadowDistance`, `iWallShadowFlip` and `iWallShadowView` keys, `RiotWallShadow.c`, its two shaders, the launcher rows and the preset lines). With the game's own `iObjectsReceiveShadows=1` the brick walls already receive the character's shadow, and the effect with it on and off looked the same in play. What was measured is kept in `Docs/Graphics.md` ("The character's shadow on walls, tried and dropped"). Nothing else changed since 0.6.73e.
+
+## 0.6.73e (test build)
+
+- Measurement only. With `iShadowDraws=4` the census now also writes, for each receiver draw of the frame, its c0 to c3, c4, c5 and c57 to c59, and the frame's commonest c0 to c3 set (taken as the camera's), and prints only the first 60 run lines. If the game's shadow constants are `light matrix x object matrix`, the light's matrix can be got from any receiver and the camera's, and a wall could be shadowed from the scene depth without the world's own shaders.
+
+## 0.6.73d (test build)
+
+- Measurement only. The `iShadowDraws=4` census of 0.6.73c cut a frame off after 140 lines, before the first shadow pass; it now writes up to 900 lines per frame.
+
+## 0.6.73c (test build)
+
+- Measurement only, nothing changes for a player. `[Debug] iShadowDraws = 4` (The Suffering; it includes what 3 writes) also writes, for the first three frames with a shadow pass after frame 600, every draw of the frame in order as runs of draws alike (kind: receiver, caster in a shadow pass, or any other; vertex shader and its token count; vertex stream stride; blend, depth write and alpha test; whether c0 to c3 are the camera's), with each shadow pass's begin and end marked, and the vertex declaration of each kind of draw. This tells where the world is drawn relative to the shadow passes and with which shader and vertex format, to decide how a wall can be drawn as a shadow receiver.
+
+## 0.6.73b (test build)
+
+- Measurement only, nothing changes for a player. `[Debug] iShadowDraws = 3` (The Suffering) writes to the log, once the game is running, what the game draws into a shadow texture (the casters): the draw type, primitives, vertices, vertex format, the vertex shader (its tokens the first time each is seen), the constants c0 to c15 and the texture drawn into. For the frame listings of the receivers it adds their vertex shader's tokens, the constants c55 to c59 and c80, and the texture bound at stage 0, so that a receiver can be matched with the shadow pass that made its texture. This is the evidence for making the game's shadows from a depth map drawn from the same light, so that they also fall on walls (the game's own shadow code only considers terrain and objects, never walls).
+
+## 0.6.73a (test build)
+
+- The Suffering: the flashlight shadow's depth threshold (`iShadowBias`) now starts at 400 (it was 4096), in the code and in `RiotFix.ini`, `RiotFix.PIH.ini` and the FullHD and 4K presets. A smaller threshold keeps the shadow closer to what casts it and its edge cleaner. If stripes come back on walls, raise it (the slope term `iShadowSlope` adds to it).
+
+## 0.6.73
+
+- The Suffering: new `[AdvancedVideo] fShadowOpacity` (0 to 1; default 0.5; 1 = the game's own; in the launcher under Graphics / Shadows). The game's shadows were fully black in dark places: the shadow receivers are drawn with SRCALPHA / ONE and REVSUBTRACT, texture x diffuse colour (the vertex shader constant c80, 0.247059 grey) and alpha, so a shadow subtracts a fixed amount from the scene and goes black where the scene is darker than that. The option scales c80's colour at the receivers' draws (and puts it back), so the shadow subtracts less. The flashlight's shadow map is not touched. Nothing is hooked at 1. The Default preset sets 1 (the game as it was); FullHD and 4K set 0.5. Confirmed in the game.
+- Water reflection: removed `iReflectionSquareTexture` and `sReflectionExcludeTextures`; the texture list (`sReflectionTextures`) and `fReflectionMinSide` decide what reflects. Old inis that still carry the lines are ignored.
+- With `[Debug] iShadowDraws` off, the receiver watch no longer writes its state sets and summaries; with it on, the log also lists the shadow colour constants (c80, c81).
+
+## 0.6.71
+
+- The Suffering: the pieces of scenery that popped in at the left and right edges of the screen in widescreen (a window frame, a picture frame, a bit of floor, the bars of a gate) and appeared only when the camera turned are fixed. The engine tests each piece of a room against the screen with the 4:3 view; the screen window it tests against is now widened by the widescreen ratio. `fCullingWindowWidth` (0 = automatic, 1 = off, or a factor) in [AdvancedVideo]; in the launcher under Graphics / Distance and Detail. Confirmed in the game (0.6.70au).
+- Removed the two options that were tried for this and did not help: `iRenderAllPortals` and `iWidenCulling`, and the visibility dump (`iCullDumpKey`) used to find the cause. Old inis that still carry the lines are ignored.
+- Launcher: the Fresnel settings show their key names again instead of friendly names.
+
+## 0.6.70av (test build)
+
+- Launcher: "Render All Portals" is no longer listed (it did not fix what it was made for; the key stays in the file). The Fresnel settings (strength, thinness, light, light gain, packages, textures, never textures) show their key names again instead of friendly names.
+
+## 0.6.70au (test build)
+
+- Launcher: the new setting `fCullingWindowWidth` is on Graphics / Distance and Detail as "Culling Window Width" (Automatic, 1 = original behaviour, or 1.5). The Suffering only. Nothing else changes from 0.6.70at.
+
+## 0.6.70at (test build)
+
+- The Suffering: the pieces of the scenery that were missing at the left and right edges of a widescreen picture (a window frame, a picture frame, a piece of floor or of a barred gate) and appeared only when the camera turned are now drawn. The engine decides which chunks of a room to list by projecting them with the view it had at 4:3 and keeping those that cross a window of the screen; on a wider screen a chunk lying wholly in the outer eighth of each side was never listed. The window's screen-edge sides are now widened by how much wider the picture is than 4:3. New setting `fCullingWindowWidth` in `[AdvancedVideo]`: 0 (default) = automatic, 1 = off, or a number to force.
+
+## 0.6.70as (test build)
+
+- Measurement for the objects missing at the screen's edges (The Suffering only, nothing changes for a player): `[Debug] iCullDumpKey` (a virtual-key code, e.g. 118 = F7; 0 = off, the default). Each press (hold it about half a second) lists in RiotFix.log, for the next three passes of the engine's visibility builder, every object offered to `FUN_004A13D0` with its class, the function it calls to decide, three flag words and whether it was accepted (`[cullview]` lines). Taking one dump with the edge object missing and one with the camera turned shows whether the object is offered and rejected, or never offered.
+
+## 0.6.70ar (test build)
+
+- Launcher: every page of Graphics now has its switch first. The leading "_" (0.6.70ap/aq) is also on Ambient Occlusion, Bloom, Fresnel, Antialiasing (MSAA), Full Per Pixel Lighting (Lighting), Flashlight Cast Dynamic Shadows (Shadows) and Render All Portals (Distance and Detail). The last three are the page's nearest thing to a switch: those pages hold several settings of their own.
+
+## 0.6.70aq (test build)
+
+- Launcher: the switches of Volumetric Lightning, Water and Particles (`fVolumetricLightning`, `iReflection`, `iSoftParticles`) are named with a leading "_" too, so each is the first row of its page like Volumetric Fog. Ambient Occlusion, Bloom and Fresnel were first already (their names sort before the `f...` keys); Lighting and Shadows are groups of several settings with no single switch and are left alone.
+
+## 0.6.70ap (test build)
+
+- Launcher: the page "Fog" is "Volumetric Fog" now, so it sits next to "Volumetric Lightning" in the list. The switch of the fog (`iVolumetric`) is named `_Volumetric Fog` in `SettingNames.md`: a name that starts with "_" sorts before every letter, so the switch is the first row of its page, and the launcher shows it without the "_" (the search too).
+
+## 0.6.70ao (test build)
+
+- `fCullingRenderDistance` is 3.0 by default now (the value measured best with the distance cull of 0.6.70an): the code's default when the key is missing, `RiotFix.ini`, `RiotFix.PIH.ini` and the three Suffering presets, and the launcher's "Recommended" mark. 0 still leaves the game's distance alone.
+
+## 0.6.70an (test build)
+
+- **Small objects seen from far (the props of a cell through a barred door) are drawn with `[AdvancedVideo] CullingRenderDistance` now.** Found with the 0.6.70am dumps (the cell's draws never reached Direct3D from afar) and Ghidra (`FUN_00491970`, called twice from `FUN_00492CC0`): an object whose `[object + 8]` has bit `0x10000000` or `0x20000000` is culled when its sphere is farther than `min([object + 0x74], cap) + radius`, and that test read `[object + 0x74]` with no multiplier, so no ini setting could move it. Proven in the game: with that test switched off (the byte at `0x49197C` set to 0 in Cheat Engine) the whole cell, shelf, table, bed and body, is drawn from the corridor. The two calls are now redirected to a function that, for the length of the call, scales the object's distance by the multiplier and makes the multiplier 1 (the function's tail uses it for the fade, so the fade is the same as before). Both are put back afterwards. The cap (`[0x5C6DF4] * 2048`) is left as the game has it and is written to the log at start-up. Only with `fCullingRenderDistance` other than 1 and only in The Suffering.
+
+## 0.6.70am (test build, a measurement)
+
+- The draw dump (`[Debug] iLogDraws=4`, key F10) now says which mesh and which texture each draw is: `mesh <vertex buffer>+<offset> first <vertex> count <vertices> | texture <pointer>`. They are the same in every frame for the same object, so two dumps (a cell seen from far and from near) can be matched draw by draw. The vertex and primitive counts and the texture's size, which the dump had, are not enough: many objects share them. Nothing in the picture changes. Made to find out whether the small objects of the cell DS 03 (bunk, toilet, shelf) are drawn at all from far away (`fCullingRenderDistance=10` and `iRenderAllPortals=1` did not bring them; the F9 dump of the flashlight's code prints nothing without the flashlight).
+
+## 0.6.70al (test build)
+
+- Volumetric lightning: the glow of the fire and of the lamps now also works with the flashlight off. The lights that glow in the air were collected only from the flashlight's own vertex shaders (the ones with a spot block); the shaders the game uses without the flashlight were refused by a test that is always false for them, so with the flashlight off no light was seen at all (the logs: about 4.3 glows drawn per frame that had a beam pass, none in the frames without one; 0 lights noted in 600 frames with the flashlight off). They are accepted now by their own plain-transform test. The fog colour fix of 0.6.70ah/ak is a different part: this one is the glow (`[glow]` in the log).
+
+## 0.6.70ak (test build)
+
+- Crash fixed: the game crashed (`ACCESS_VIOLATION`, read at address 0, inside RiotFix's own `dinput8.dll`) on the first frame after a Direct3D Reset (seen with the flashlight off, 1920x1080, the Reset asked by the game and answered 0x0). A Reset releases the flashlight shadow's state block and its map; the end-of-frame work of the depth map (the corner view of `ShadowMap=3` and the replay of the earlier modes) called `Capture` on that missing block. The resources are now made again first, and the frame is skipped if that fails. It also carries 0.6.70aj (every refused loader request in the log) and the fog change of 0.6.70ah.
+
+## 0.6.70aj (test build)
+
+- Diagnostics only. The `[loader]` lines of 0.6.70ai showed that a refused request is routine in The Suffering (error -13: a chunk of a model or a texture that the package does not hold, about 60 of them in the first 10 seconds, and the game goes on), and the allowance of 60 lines was used up before any freeze could happen. Every refusal now gets one short line (up to 3000 per session): error code, the resource (package_id), its state, the chunk type, the file object and the callback that gets the error; the long dump of the request and the resource is written only for the first refusal of each kind and for any error other than -13. This build also carries the fog change of 0.6.70ah (see below), which the 0.6.70ai log showed was not in the build tested.
+
+## 0.6.70ai (test build)
+
+- Diagnostics only: finds out why the game's resource loader loses a request (the permanent freeze on the loading screen of New Game, Load and Save in The Suffering). Every request the loader refuses (file does not open, more than 1 MB asked, no memory for the data) goes through one function of the game; RiotFix now writes a `[loader] request dropped` line each time it happens, with the error code, the request and the resource it was for, who called, and a dump of both (with the file name when there is one). The `loader:` line of the freeze dumps no longer calls the pool of free request nodes "finished items" (it only says how many nodes are free; all free means nothing is queued). It works with `iHangSeconds` above 0 and does nothing else.
+
+## 0.6.70ah (test build)
+
+- Volumetric fog: the fog no longer loses its colour when the flashlight is off. The fog took its colour from the game's own draws of the frame that have the game's fog on; a frame with none was given black, and the fog then only darkened the distance instead of adding the grey-green haze (seen in the yard of The Suffering: the colour was 1D1E21 within a frame of switching the flashlight on and black within a frame of switching it off). A frame with no such draw now keeps the colour of the last frame that had some. The first such frame (and one in every 300) is written to the log as `[volumefog] no opaque fogged triangle in this frame ...`, with how many draws that frame had, how many with the fog off, blended or of RiotFix's own replay, to find out why they are missing. The freeze watchdog of 0.6.70af and 0.6.70ag is in this build too.
+
+## 0.6.70ag (test build)
+
+- Diagnostics only: each `[hang]` dump of The Suffering also reads the game's resource loader from its own memory (nothing is changed) and writes one `loader:` line: whether its request queue holds a request, whether its work event is signalled, whether its lock is held and by which thread, and how many finished items wait. It tells a lost wake-up (a request waiting, the event not signalled) from a dropped request (queue empty) in the freeze while a resource loads (the loading screen of New Game, Load and Save, and the 10-second wait seen after the start-up screens).
+
+## 0.6.70af (test build)
+
+- Diagnostics only, nothing changes in how the game looks or plays: a watchdog for the game that stops drawing (a freeze on the loading screen of New Game, Load or Save, or a long wait when a menu opens). When no frame is presented for 3 seconds (`[Debug] iHangSeconds`, 0 = off), `RiotFix.log` gets `[hang]` lines for every thread of the game: where it is stopped, where it was started, whether it works (BUSY) or waits (WAITING), and the calls on its stack. It repeats while the game stays stuck, counts the files read meanwhile, and says when the frames come back and how long it took. A deadlock shows as two threads waiting. Keep `iLogTime=1`. After a freeze closed with Ctrl+Alt+Del the log is complete up to the last line; copy `RiotFix.log` before starting the game again (the next start renames it `RiotFix.1.log`).
+
+## 0.6.70ae (test build)
+
+- Flashlight shadows: walls no longer get holes in the depth map with `iShadowMapAlphaCut=1`. A wall with a painted sign or a blood decal is drawn twice with the same geometry (the wall, then the decal with its own alpha-tested texture); the depth pass cut the opaque wall with the decal's alpha, so the letters of a sign (and blood stains) showed as missing parts of the map. The game's lit pass and its cut-out pass are now kept apart: an opaque draw is cut only with its own lit pass's texture, a blended one (the chain-link fence, the cone's mask) with its cut-out pass's. Keep `iShadowMapAlphaCut=1` (with 0 a fence and the cone's mask go into the map as whole panels).
+
+## 0.6.70ad (test build)
+
+- Fresnel: the light now defaults to 1 (`fFresnelLight=1`: the rim is multiplied by the lit picture, a lamp's colour tints it); the gain stays 4. These were the values found good in play.
+
+## 0.6.70ac (test build)
+
+- Crash log, same crash (`SufferingTTB.exe+0x95175`): it also looks through the first 2 KB of the stack for the model whose `+0xC4` is the table and logs that model's class and first 0x100 bytes (up to 3 candidates), so the model that crashes can be told apart. Log only.
+
+## 0.6.70ab (test build)
+
+- Crash log (Ties That Bind, crash at `SufferingTTB.exe+0x95175`, a null material pointer while the game draws a model's batches): when the crash is at that address the log now also gives the table at `[esp+0x10]`, its first 8 records of 12 bytes, the batch's record index, and the free count and array of the game's instance pool (`DAT_0074fad4`, `DAT_0074facc`). It only adds lines to the log; nothing in the game changes.
+
+## 0.6.70aa (test build)
+
+- Ties That Bind: `iShadowBias=400` in RiotFix.TTB.ini and the TTB presets.
+
+- Ties That Bind: ambient occlusion values updated in RiotFix.TTB.ini and the TTB presets (intensity 0.472, radius 0.165, bias 0, smoothing 2.8).
+
+- Fresnel by texture: `[AdvancedVideo] sFresnelTextures` lists textures (package_resource, as SurrealEd names them) that get the rim whatever their package, and `sFresnelExcludeTextures` lists textures that never get it, even in a listed package. The first is meant for single models of the System package (2_0009, 2_007c).
+
+## 0.6.70z (test build)
+
+- Fresnel: the colour options are gone (`fFresnelAuto`, `fFresnelRed`, `fFresnelGreen`, `fFresnelBlue`, in the ini, the live window and the launcher). The rim always takes the character's own texture colour, which is what every setting in use already did. Old inis that still have these lines are simply ignored.
+
+## 0.6.70y (test build)
+
+- Fresnel can take the light into account: `[AdvancedVideo] fFresnelLight` (0 to 1, default 0 = the rim is added as before). At 1 the rim is multiplied by the lit picture instead (a lamp's colour tints it, a dark corner shows little); between, both are drawn. `fFresnelLightGain` (default 4) multiplies the lit rim, which is dimmer. Both are live in the Fresnel group and in the launcher. It is a simple form (the light already on the pixel, not a real back light); not yet seen in the game.
+
+## 0.6.70x (test build)
+
+- `iShadowBias` (the distance a surface may lie behind the flashlight map's depth and still count as lit) now defaults to 4096 (one metre), in the code, `RiotFix.ini`, `RiotFix.PIH.ini` and the Full HD and 4K presets of The Suffering. Ties That Bind's own values (100, and 3000 / 1500 in its presets) are left as they were.
+
+## 0.6.70w (test build)
+
+- Water reflection by material. New `[Water] sReflectionTextures` (the textures that ARE water, as SurrealEd names them: `61_00c3`, comma separated; with entries, only those get a reflection, whatever their size or height, and any other flat blended draw gets none) and `sReflectionExcludeTextures` (textures that are never water). Empty keeps the size, shape and height rules as before. The log's `[water] a kind of draw given a reflection` lines now carry the texture's id, so what is wrongly reflected can be read off and put in the lists; every 600 frames a line counts what the lists did. The texture id is known only with `iPerPixelLightning=1`; without it the rules decide. Launcher: two new entries under Water.
+- Fresnel test build 0.6.70v: its range log wrote the texture as `5_xxxx` for every package; it now writes the real package.
+
+## 0.6.70v (test build)
+
+- Fresnel measurement build, no new fix. The log of 0.6.70u shows no draw without a normal or a texture coordinate, so that hypothesis was wrong (the check stays; it costs nothing). To find which overlay draws make the shards on enemies, the live window's Fresnel group has two test sliders, the first and the last overlay draw of each frame that is made (0 = no limit): narrowing the range until the shards appear or vanish names the draw, and while a range is set the log describes the draws in it (texture, package, vertices, primitives, blend and alpha test, camera), up to 60 lines for each range.
+
+## 0.6.70u (test build)
+
+- Fresnel, a second cause for the shards on enemies (0.6.70t's video still showed thin translucent white planes and fans of slivers near the bodies, so the alpha handling was not the whole story). Hypothesis, not yet proven: the rim shader reads the normal by usage, and a draw whose vertex declaration has no float3 normal (the game has draws of a position, a vertex colour and a texture coordinate only) gets a zero normal, which makes the rim full strength on every pixel of every triangle. Such draws, and draws with no float2 texture coordinate, are now left without the rim. The first ten are written to the log with their whole vertex declaration, and the periodic `[fresnel]` line counts them, which says whether the hypothesis was right.
+
+## 0.6.70t (test build)
+
+- Fresnel works again. 0.6.70s made no rim at all: Direct3D refused the new pixel shader (`0x8876086C` in the log) and the Fresnel gave up for the session. The cause was one instruction that read two different constant registers, which this device refuses (found before, in 0.6.46b). The instruction is split in two, and `Tools/AssemblePixelShader.py` now warns about that pattern. The alpha handling of 0.6.70s (below) is unchanged and still not seen in the game.
+
+## 0.6.70s (test build)
+
+- Fresnel: the rim is no longer drawn over the whole of a flat card. Enemies showed large translucent planes and shards (a plain red one too, with a fixed colour), because the rim overlay ignored the alpha of the texture: billboards, decals and cards of the characters' package, which the game draws alpha tested or blended, got a rim on every pixel of their quad. The overlay now drops the pixels the game's own alpha test drops, and on a blended draw scales the rim by the texture's alpha. (Not yet seen in the game.)
+
+## 0.6.70r (test build)
+
+- Alphabetical order: the live window lists its groups, and the sliders of each group, in alphabetical order (the items are kept sorted as the modules register them); the launcher lists the folders under Graphics, and the settings of every Graphics page, in alphabetical order of the name they show. The other pages keep the order of the file. Nothing else changed.
+
+## 0.6.70q (test build)
+
+- Launcher: one "Shadow Type" for every shadow. It is iFlashlightShadowFilter (Sharp 0, Smooth 1, Soft 2, PCSS 3), and choosing it also sets fSoftShadows, the blur of the game's own shadows: Sharp turns it off (0); any other type turns it on at 2 when it was off and leaves a strength already in the file alone. Undo puts both back. fSoftShadows is no longer listed (it stays in the file, and presets still set it). The game's code did not change; PCSS has no effect on the characters' shadows, which get the same blur as Soft.
+
+## 0.6.70p (test build)
+
+- Launcher: the flashlight's shadow edge (iFlashlightShadowFilter) is named "Flashlight Shadow Type" and lists Sharp (0), Smooth (1), Soft (2) and PCSS (3); the list had no entry for 3, so a file set to PCSS showed the bare number. RiotFix.ini and RiotFix.PIH.ini describe 3 = PCSS and carry fFlashlightPcssLightSize and fFlashlightPcssSearch. Nothing in the game's code changed.
+
+## 0.6.70o (test build)
+
+- Launcher: the rim light settings are named "Fresnel" (Fresnel, Fresnel Packages, Fresnel Thinness, Fresnel Strength, Fresnel Colour From Texture, Fresnel Red, Fresnel Green, Fresnel Blue) and have their own category, Graphics/Fresnel, instead of Graphics/Other. The live window's switch reads "Fresnel on characters". Nothing else changed.
+
+## 0.6.70n (test build)
+
+- Rim light defaults updated to the values tried in the live window: strength 0.213, colour taken from the texture (`fFresnelAuto` 1), fixed colour 0 / 0 / 0 (it only counts when `fFresnelAuto` is below 1). Power stays 16. Code, live window, `RiotFix.ini`, `RiotFix.PIH.ini` and the launcher's table agree.
+
+## 0.6.70m (test build)
+
+- Rim light (Fresnel) moved out of `[Debug]` into `[AdvancedVideo]`, with the values found good as the defaults: `iFresnel` (0 = off), `sFresnelPackages` (10), `fFresnelPower` (16), `fFresnelStrength` (0.88), `fFresnelRed/Green/Blue` (0.30, 0.80, 1.0). The old `[Debug]` names (`iFresnelDebug`, `fFresnelPower`...) are no longer read. The live window group is called "Fresnel". It works in The Suffering only, as before, and still needs `iPerPixelLightning=1`.
+- New `fFresnelAuto` (0 to 1, default 0): how much of the rim's colour is taken from the character's own texture (its hue and saturation, brought to full brightness) instead of the fixed colour. The overlay's vertex shader now passes the texture coordinate (TEXCOORD0, read by usage as the flashlight's depth pass does) and its pixel shader reads the texture the game has on stage 0. Not tried in the game: the first thing to look at is whether the colour follows the clothes and skin.
+- The launcher lists the settings (Rim Light, Rim Light Packages, Thinness, Strength, Colour From Texture, Red, Green, Blue), from the lines to paste into `RiotFix.ini` (they are also in the repository's `RiotFix.ini` and `RiotFix.PIH.ini`, not shipped in the zip).
+- The test lines of 0.6.70d, 0.6.70i and 0.6.70l are gone from the log, except the first four textures made inside the reader and the package count every 600 frames (four lines at most); the `[device] after EndStateBlock ... put back` line stays.
+
+## 0.6.70l (test build)
+
+- Fresnel rim: it can be limited to the draws of some packages of the game. `[Debug] sFresnelPackages` is a list of package numbers (default `10`, the NPCs of The Suffering: characters and monsters; `4` would add Resources, which holds the weapons but also ammunition, keys and other items; `2` is System, which holds the protagonist; empty or `all` = every draw). The package is that of the texture on stage 0 of the draw: RiotTexture tells which resource the game's reader is reading, and a Direct3D texture made while it reads is that resource's. Textures that were not made inside the reader get no rim. If no texture at all is made inside the reader, there is nothing to go by and every draw gets the rim, which the log says.
+- Log lines to read: `[fresnel] 0.6.70l: texture ... was made while the game's reader read 10_012B` (the first twelve) and, every 600 frames with the rim on, the count of lit draws by package of their stage-0 texture, how many got the rim, how many were refused, and how many textures were made inside and outside the reader.
+- New key to paste into `[Debug]`: `sFresnelPackages=10`. It cannot be changed in the live window (it is text).
+
+## 0.6.70k (test build)
+
+- Fresnel overlay: the 0.6.70j log shows that my explanation was wrong. The repair of the device's table pointer never fired (no "put back" line), so the device still points at the table the hooks were written into; what happened is that the table's CONTENTS went back to the unhooked Present and Reset (the "other table" of 0.6.70i was an inference from those two slots, not a measurement). The frames' own hook (the game's frame hook) went on, which is why the per-frame statistics continued while Present, the draws and the live window did not.
+- RiotDevice keeps a copy of the hooked table taken at every Present. After each step of the overlay (start of the state block, EndStateBlock, Capture, the overlay's states, its draw, Apply) it compares the table with that copy, writes back every slot that differs and logs the step and the first slots: `[device] after <step>: N of 119 slots ... had been rewritten and are put back`. It costs one memcmp while nothing changed.
+
+## 0.6.70j (test build)
+
+- Fresnel overlay: found why the flashlight stops. The 0.6.70i log, written at the first overlay draw, shows that the device no longer uses the table of methods RiotFix wrote its hooks into: the device's table was another one (in the heap, its Present and Reset slots the game's originals, not ours), and 375 Presents had gone through our hook before that. So from the moment the overlay made its state block (BeginStateBlock ... EndStateBlock) every hook of every module stopped being called: Present (the frame's end: the depth map was never closed, the live window never drawn), the draws (no per-pixel flashlight, no light trace), the states. That is what the earlier logs showed as "the lines vanish" and the flashlight lit only the floor (what the game draws unhooked). Not proven: which call of the runtime swaps the table (it is the state block's recording, by the time of it). Fix: RiotDevice remembers the table the device was made with and `RiotDeviceRepairTable` puts it back as the device's table; the overlay does it after it makes its state block and after each draw's Capture/Apply, and the log says each time it had to (`[device] the device's table was ..., not the hooked one ...`, 8 lines at most). It does nothing when the table is the same. If the game is stable with it, the Fresnel rim should now show.
+- Other modules that record a state block (the bloom, the shadow map, the soft shadows) were not changed: they have worked since 0.6.5x with the hooks in place. If one of them has the same effect, the same call is the fix.
+
+## 0.6.70i (test build, measurement only)
+
+- Fresnel overlay: the 0.6.70h log proves something new. The Frame hook goes on (the fog module counts 600 and then 900 frames) but RiotDevice's Present hook prints nothing after call 300, although it prints on every 300th call and every 5 s of the clock: the callbacks that run before Present (the per-frame lines of the per-pixel light, the ambient occlusion, the beam, the shadow map's end of frame, the live window's drawing) are not called once the first overlay draw has been made. That fits the flashlight failing (its depth map is closed at the end of the frame) and the live window not drawing. What takes the hook away is not known: this build writes, every 2 s of the clock while overlay draws go on, what the device's table holds in the Present slot (compared with ours), the Reset slot, how many Presents RiotDevice has seen and on which device the last one was. No change in drawing.
+
+## 0.6.70h (test build)
+
+- Live window: the Insert key did not open it. The 0.6.70g log proves why: not one key message (WM_KEYDOWN) reached the game's window in the whole session, and the window only ever opened in logs of windowed runs (0.6.68c); every run since 0.6.69e was full screen. The window key (`iGuiKey`) and the reload key (`iGuiReloadKey`) are now also read from the keyboard's state once a frame (`GetAsyncKeyState`), and a press seen both ways counts once. The log says which way saw it: `Gui: opened (keyboard state)` or `(key message)`. With the window open in full screen the mouse works; typing a number into a slider (Ctrl+click) may not, because that needs the key messages.
+- Present heartbeat (0.6.70f): the 0.6.70g log has one line only (call 300). Either the session ended before call 600, or the Present hook stops after the first overlay draw; the log cannot tell them apart. It now prints every 300 calls and also every 5 s of the clock, with the number of Present calls, so a session that goes on for 20 s without new lines can only mean the hook stopped.
+
+## 0.6.70g (test build)
+
+- Flashlight shadow: PCSS (percentage-closer soft shadows), `[AdvancedVideo] iFlashlightShadowFilter=3`. The 4 x 4 filter (filter 2) blurs every edge by the same width. This one first searches the depth map around the pixel for blockers (16 reads, a square of `fFlashlightPcssSearch` texels each way), takes their mean depth, and gives the filter a spread that follows the distance from the blocker to the pixel: penumbra = light size x (receiver - blocker) / blocker, so a shadow is sharp where the object touches the surface and softens away from it. `fFlashlightPcssLightSize` (metres, default 0.08) is the light's size, `fFlashlightPcssSearch` (texels, default 12) is the search and also the widest penumbra (twice that). Both are in the live window, group "Shadows". The cone's mask has the same search, so it agrees with the lit pixels. Where the card refuses the PCSS shader the 4 x 4 one is used (the log says so). New: `Tools/MakeSoftSpotLight.py` writes `SpotLightPcss.psh` and `MaskShadowPcss.psh`. Not tested on a card by me: it needs the game test.
+- The cone's mask now gets the constants of the filter it really runs (before, a refused 4 x 4 mask that fell back to 2 x 2 still got the 4 x 4 constants).
+- Not changed: the characters' shadows (`SoftShadows`) are textures of the silhouette with no depth in them, so the caster's distance to the receiver is not known and there is nothing for PCSS to search. See the answer in the chat.
+- Live window (Insert) did not open for the user: the window now logs every key that reaches the game's window (30 lines at most, `Gui: key 0x.. arrived`), and the first three frames it is drawn (`Gui: drawing the window`). It says whether the key does not arrive or the window is not drawn.
+
+## 0.6.70f (test build)
+
+- The Fresnel test is in the live window (key Insert), group "Fresnel (test)": a check box to turn the rim on and off while playing, power, strength, and red, green and blue (the colour was fixed light blue; `[Debug] fFresnelRed/Green/Blue`, default 0.30 / 0.80 / 1.0). The shaders are made at the first overlay draw, so the box works even when the game started with `iFresnelDebug=0`.
+- The live window holds up to 64 settings (it was 32, and the new ones would not have fitted).
+- Still open: with the rim on, the flashlight lights only the floor. The 0.6.70e log has none of the new PixelLight lines after the first overlay draw, so the module's per-frame callback or its draw hooks are not running. This build adds a heartbeat from the device's Present (every 300 frames, 24 lines at most): the Present count, the clock, whether the watchers are held, and how many times each module's callback has finished. It says whether the frames go on and which module's callback stops.
+
+## 0.6.70e (test build, measurement only)
+
+- The 0.6.70d log (Fresnel on) has no `[fresnel] overlay draw 1000` line, so the overlay stopped after fewer than 1000 draws, within the first frames; the flashlight again lit only the floor. The same log shows no frame lines of the PixelLight module after frame 305 although the volume fog's counters ran two windows of 600 calls.
+- Nothing is changed in the drawing. With `iFresnelDebug=1` the log now says why: a line every 60 frames from PixelLight (its frame number, overlay draws, draws without one, held state, the current spot and directional shader), a line when a draw gets no overlay after the overlay had started (which shader is current), and a line for the first refusal of the camera or of the state block's Capture.
+
+## 0.6.70d (test build, measurement only)
+
+- Test with the Fresnel overlay off (`iFresnelDebug=0`, the 0.6.70c log): everything works, the flashlight lights walls and objects, and the log runs to frame 1505 with every periodic line. With the overlay on (the 0.6.70b and 0.6.70c logs), after the first overlay draw the game's own flashlight lines (`[layout]`, `[pixel] spot-light draw`, `[shadowmap] (mode 3)`, the effects' shaders) never appear, and the flashlight lights only the floor. So the overlay is what breaks it; why is not yet known.
+- The code pairs every hold of the watchers with its release, so a hold left on is not obvious. This build changes nothing in the drawing: with `iFresnelDebug=1` it writes a `[fresnel] overlay draw N` line every 1000 overlay draws (up to 12) with the PixelLight module's frame number, the clock, how many draws went past while the watchers were held, and whether they are held at that moment. These say whether frames go on and whether the watchers are stuck.
+
+## 0.6.70c (test build, a proof)
+
+- 0.6.70b put the flashlight out (tester's report). Cause found in the code, not yet confirmed in the game: the overlay was drawn with all four colour channels and an alpha of 1, added, and the game's flashlight reads the destination alpha as its cone (the cone's mask draws write alpha alone, the lit draws blend with it). The overlay filled the alpha, so the cone was gone. The overlay now writes red, green and blue only and adds no alpha.
+- The 0.6.70b log ends before frame 600, so it has no summary and says nothing about the flashlight; the fix rests on how the game's blend works (the `[shadowmap]` lines of the earlier logs: "blend destination alpha x source + one x destination").
+
+## 0.6.70b (test build, a proof)
+
+- Both games, a test of the Fresnel (rim light) on characters, off by default. `[Debug] iFresnelDebug=1` (needs `iPerPixelLightning=1`) draws, after each lit draw the pixel path knows (a vertex shader with the plain transform that has a spot block or only directional lights), the same triangles once more, added to the scene, in light blue, with the strength sin^2 of the angle between the surface normal and the direction to the camera, to a power. `fFresnelPower` (default 3, 0.5 to 16) is the width of the edge, `fFresnelStrength` (default 1, 0 to 8) the brightness. Both are read at start-up.
+- How: the camera in the object's own space is worked out from the draw's matrix (c0 to c3): it is the point where the clip x, y and w are all zero. The normal and position come from a vertex shader of our own (`FresnelVertex.vsh`, the same `m4x4` as the game's lit shaders, so the depth is the same) and `FresnelPixel.psh` does the rest. The states it changes go through a small state block and are put back.
+- It is a proof, not a look: every lit draw gets it, scenery included. The question is whether the characters' edge lights up. The log says `[fresnel] ... answered 0x...` for the two shaders, the camera of the first draw, and, in the frame 600 summary, how many overlay draws there were.
+- From the 0.6.70a log: the 36 vertex shaders dumped all start with the plain `m4x4 r0, v0, c0`, none uses relative addressing (no skinning on the GPU), the normal comes in v3. That is what this test relies on.
+
+## 0.6.70a (test build, measurement path only)
+
+- Both games: the list of modules that watch the Direct3D device had room for 12 and RiotFix has 22 of them. With the ini of the last log, the 13th to ask was refused (`[device] no room for another set of callbacks`), and that one was the module behind `[Debug] iPixelDump` and `iShaderDump`, so the log had no vertex shader bytecode in it. The list now holds 32. Nothing else changes on screen.
+- Why it matters: the Fresnel (rim light) on characters needs to know whether the characters' vertex shaders are skinned and whether the per-pixel path already sends their normal to the pixel shader. `iShaderDump=2` writes the bytecode of the busiest vertex shaders, which answers it without a new feature.
+
+## 0.6.69e (test build)
+
+- The Suffering: soft particles. The 0.6.69d log (build 19:14) answers who sets stage 1. In the line of a sprite left alone, the newest writes are: the game's `1=7` (colour op ADD) at `SUFFERING.EXE+0x8c4dd`, then writes of colour op / alpha op = 1 (disabled) by RiotFix while it held the device (`DINPUT8.dll+0x1087a0`, `0x1087c6` and `0x2599c`, `0x259c1`), and before them the game's `1=1` at `SUFFERING.EXE+0x9bef0`. So the game itself turns stage 1 to ADD for these sprites; the arguments (CURRENT, CURRENT) were written earlier and are not in the last 8. The two kinds of sprite are in the same run: with the flashlight off the window of frame 3000 softened 32032 of 49383 candidates (17351 small, 0 for other stages), the windows of frames 2400 and 3600 left 21325 and 24112 for other stages, so the cache is not simply wrong: the game changes stage 1 between kinds of sprite. Change: stage 1 ADD of CURRENT and CURRENT (alpha off, no texture in stage 1, stage 2 off) is accepted with the same shader as the other two setups; before 0.6.69c the cache read "stage 1 off" for them because RiotFix's own writes reached it, so this is what those sprites got in every build up to 0.6.69b (the one the user saw working with the flashlight on). Not proven: whether the real device does double the colour for this setup (the game's version would be brighter than the soft one); to be judged on screen. The window log now also counts the sprites by stage setup.
+
+## 0.6.69d (test build, measurement only)
+
+- The Suffering: the 0.6.69c log (build 21:36) settles the first half of the soft particles report: "left alone with the depth test off" is 0 in every window, with the flashlight on or off (it was 98 to 100 percent of the candidates with the flashlight off in 0.6.69a). It also shows a second thing that was hidden behind it: almost all the sprites are now left alone for "other texture stages" (26020 of 36976 in the window of frame 1200, 63146 of 63146 in the next, only 9100 softened in the whole run; 0.6.69b softened 193433 in a similar run). The sprite the log names has stage 0 modulate (texture x diffuse) and stage 1 ADD of CURRENT and CURRENT, alpha off, no texture in stage 1; the module only knows stage 1 off, or ADD of CURRENT and DIFFUSE. The same line is in the 0.6.68, 0.6.69a and 0.6.69b logs, so the setup is not new; what changed is that the module no longer takes in the states RiotFix itself writes (the window's backend sets stage 0 and turns stage 1 off every frame), which until 0.6.69b were what made the cache read "stage 1 off". Hypothesis, not proven: the game's own stage 1 is ADD CURRENT CURRENT in the world and the sprites were softened only because RiotFix had overwritten the cache. This build changes nothing in the drawing: the log line of a sprite left alone for its stages now also lists the last 8 writes to stage 1 (colour op, arguments, alpha op) with who made them and whether RiotFix held the device.
+
+## 0.6.69c (test build)
+
+- The Suffering: soft particles only worked with the flashlight on (0.6.68, reported with two screenshots; proven by the 0.6.69a log: with the flashlight off 98 to 100 percent of the candidate sprites were left alone for "depth test off", with it on almost none). The 0.6.69b log says who set D3DRS_ZENABLE to 0 last: `DINPUT8.dll+0x1082b2`, once per frame, right after the game's last write (a 1) of the frame before; in the windows with the flashlight on the game writes ZENABLE again before its sprites, with it off it does not. Reading: the soft particles module keeps a copy of the states the game sets, and a write made by RiotFix itself reached that copy; the device's real state is the game's (the window's backend puts it back with a state block, which does not go through the module's watcher), so the sprites were drawn with the depth test on and only left unsoftened. Not proven: the offset has not been matched to a function (the build's map is not the user's), so the window is the likeliest writer, not a certain one. Change: the module's watchers (states, texture stages, textures, FVF, declaration) ignore calls made while another RiotFix module holds the device (`RiotFlashlightShadowHold`, the way the bloom already does), and the window's drawing (`RiotGuiBridge.cpp`) now holds it around the backend's render.
+
+## 0.6.69b (test build)
+
+- Measurement only, no change of behaviour. The 0.6.69a log (The Suffering, windows of 600 frames) proves the report: with the flashlight OFF, 18810 of 18912 candidate sprites (frame 1200), 4595 of 4690 (1800), 13506 of 13636 (3000) and 667 of 667 (600) were left alone because the game's depth test was off (D3DRS_ZENABLE 0); with it ON, 129 of 29297, 248 of 19955, 0 of 21918 and 0 of 29314. The sprites logged that way are 45 to 230 pixels, added, alpha test ref 5, stage 0 MODULATE and stage 1 ADD, zwrite 0. What is not known is who sets ZENABLE 0: the game (it really draws them without a depth test when the flashlight is off) or a RiotFix pass that leaves it set (the game's own state cache would then not set it again; with the flashlight on, a spot pass of the game sets it back). The last four writes of D3DRS_ZENABLE are now kept with the address that made them (`AddressName`: the game's exe or library, or RiotFix), and written in a `last writes of ZENABLE` line beside the first sprites left alone for the depth test of each window.
+
+## 0.6.69a (test build)
+
+- Measurement only, no change of behaviour. Report (The Suffering, 0.6.68): soft particles only work with the flashlight on. In the 0.6.68 log the window of frame 4800 has 15806 sprites softened and 16923 left alone "with the depth test off" (frame 1200: 19530 softened, none left alone for it), and the beam's counter says 252 of its 600 calls had no flashlight map in that window; both could be the same frames, which is not proven. The soft particles line of each window (every 600 frames, now up to 24 windows instead of 8) is now followed by two lines, `flashlight on` and `flashlight off`, with the frames, the candidate sprites, how many were softened and why the others were left alone, counted apart; the flashlight is "on" when a spot draw was seen this frame or the one before. The first few sprites left alone for the depth test are logged again in each window (their states: zenable, zwrite, blend, stage 0).
+
 ## 0.6.68 - release (the accepted test build 0.6.68c, plus the test builds 0.6.68a and 0.6.68b)
 
 - Ties That Bind: the crash when an enemy is hit and blood spreads (`SufferingTTB.exe+0x284A0`, the same place in four logs) is stopped where it happens. The ray walks the nodes of an object's model and, for a node that holds triangles with bit 0 of its flag byte set, the game reads the triangles from `[model + 0xD8]` with no test; in the logs that field is 0 (a loaded model, with the node tree, whose file has no such block). RiotFix now answers -1 (this node was not hit, which the caller takes as such and goes on to the next node) for that node only, and logs it (`Node with no triangle data skipped`). The other rays are not touched.

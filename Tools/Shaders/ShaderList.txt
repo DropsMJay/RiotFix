@@ -13,6 +13,7 @@ DiagTexldSub.psh
 MaskShadow.psh
 MaskShadowSoft.psh
 MaskShadowSoft4.psh
+MaskShadowPcss.psh
 ProbeCmp.psh
 ProbeCmpOne.psh
 ProbeDp3.psh
@@ -32,6 +33,7 @@ SoftParticleView.psh
 SpotLight.psh
 SpotLightSmooth.psh
 SpotLightSoft.psh
+SpotLightPcss.psh
 SpotSelfTest.psh
 VolumeFog.psh
 VolumeFogView.psh
@@ -58,3 +60,5 @@ WaterReflectionShort.psh
 WaterReflectionView.psh
 WaterReflectionViewUV.psh
 WaterPlanar.psh
+FresnelVertex.vsh
+FresnelPixel.psh

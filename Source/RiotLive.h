@@ -29,7 +29,7 @@ typedef struct {
 } RiotLiveItem;
 
 /* Registers a variable. Call it after the module has read its value from the file. The name and the other text must live
- * as long as the program (string literals). At most 32 are kept. */
+ * as long as the program (string literals). At most 64 are kept. */
 void RiotLiveRegister(const char *Group, const char *Name, const char *Section, const char *Key, float *Value, float Min, float Max, float Default);
 
 /* A 0 or 1 setting, shown as a check box. Section and Key as above (the key with its letter, "iAmbientOcclusionView"). */

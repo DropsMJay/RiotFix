@@ -50,9 +50,17 @@ void RiotFlashlightShadowNoteColour(const float Colour[4]);   /* 0.6.57c: called
 int RiotFlashlightShadowBeam(RiotFlashlightBeamView *Out);
 
 /* Before Present: draws the recorded draws into the depth map, shows the map in a corner of the screen and forgets the record. */
-/* [AdvancedVideo] FlashlightShadowFilter: 0 = one read of the map (SpotLight.psh), 1 = 2 x 2 texels (smooth), 2 = 4 x 4 texels (soft). RiotPixelLight asks, makes that shader, and says which it got. */
+/* [AdvancedVideo] FlashlightShadowFilter: 0 = one read of the map (SpotLight.psh), 1 = 2 x 2 texels (smooth), 2 = 4 x 4 texels (soft), 3 = PCSS (4 x 4 with a spread that follows the blocker's distance; 0.6.71). RiotPixelLight asks, makes that shader, and says which it got. */
 int RiotFlashlightShadowFilterWanted(void);
 void RiotFlashlightShadowFilterUsed(int Filter);
+void RiotFlashlightShadowMaskFilterUsed(int Filter);   /* 0.6.71: the filter the cone's mask really runs, which decides the constants its draws get */
+
+/* 0.6.76a, the near cascade ([AdvancedVideo] iFlashlightShadowCascade): a second depth map seen through a narrower angle, drawn with the same draws and read by the shaders with "Near" in their name
+ * (sampler 14). CascadeWanted: the key is on and the maps could be made. CascadeUsed: the flashlight's shader (Class 0) or the mask's (Class 1) that really runs knows the near map. Cascade: after a lookup
+ * that found a map, binds the near map and gives the four numbers the Near shaders read (c6.z, c6.w, c7.z, c7.w in the flashlight's; c3 in the mask's); 0 when the full map alone is read. */
+int RiotFlashlightShadowCascadeWanted(void);
+void RiotFlashlightShadowCascadeUsed(int Class, int On);
+int RiotFlashlightShadowCascade(void *Device, int Class, float Out[4]);
 
 void RiotFlashlightShadowEndFrame(void *Device, unsigned Frame);
 

@@ -43,7 +43,7 @@
 
 enum { SlotSetRenderTarget = 37, SlotSetRenderState = 57, SlotSetTexture = 65, SlotSetTextureStageState = 67, SlotSetSamplerState = 69, SlotDrawPrimitiveUP = 83, SlotSetVertexDeclaration = 87,
        SlotSetFVF = 89, SlotSetVertexShaderConstantF = 94, SlotSetPixelShader = 107, SlotSetPixelShaderConstantF = 109,
-       DepthSampler = 12, FirstConstant = 24, StateCount = 256, MostFailures = 3, ParticleFvf = 0x1C4, MostLines = 8 };
+       DepthSampler = 12, FirstConstant = 24, StateCount = 256, MostFailures = 3, ParticleFvf = 0x1C4, MostLines = 24 };
 
 typedef HRESULT (STDMETHODCALLTYPE *TargetFunctionType)(void *, DWORD, void *);
 typedef HRESULT (STDMETHODCALLTYPE *StateFunctionType)(void *, DWORD, DWORD);
@@ -88,9 +88,16 @@ static IDirect3DPixelShader9 *SoftShader, *ViewShader;
 static IDirect3DTexture9 *KnownDepth;
 static UINT DepthWidth, DepthHeight;
 
+static unsigned WhyLines[3];
 enum { SkipSmall, SkipNoDepthTest, SkipPixelShader, SkipFormat, SkipStages, SkipStencil, SkipCamera, SkipDepth, SkipShape, SkipCount };
 static unsigned Candidates, Softened[2], Skipped[SkipCount];   /* since the last line of the log */
 static unsigned TotalSoftened;
+
+/* 0.6.69a (measurement): the same counts split by whether the flashlight was on in the frame (a spot draw seen this frame or the one before, the same test RiotLightWire.c uses),
+ * because a report says the sprites are only softened with the flashlight on. Frames is how many frames of the window had each state. */
+static struct { unsigned Frames, Candidates, Softened[2], Skipped[SkipCount]; } ByLight[2];
+static int LightOn;
+static void Miss(int Reason) { Skipped[Reason]++; ByLight[LightOn].Skipped[Reason]++; }
 
 static float Absolute(float Value) { return Value < 0.0f ? -Value : Value; }
 static DWORD State(DWORD Index) { return States[Index & (StateCount - 1)]; }
@@ -134,12 +141,34 @@ static HRESULT STDMETHODCALLTYPE WatchedConstants(void *Self, UINT Start, const 
     if (Data && Start == 0 && Count >= 4) NoteMatrix(Data);
     return OriginalConstants(Self, Start, Data, Count);
 }
-static HRESULT STDMETHODCALLTYPE WatchedState(void *Self, DWORD Index, DWORD Value) { States[Index & (StateCount - 1)] = Value; return OriginalState(Self, Index, Value); }
+/* 0.6.69b (measurement): who set the depth test last. The 0.6.69a log says that with the flashlight off 98 to 99.5 percent of the candidate sprites are drawn with D3DRS_ZENABLE 0 (with it on, almost none),
+ * so the last four writes of D3DRS_ZENABLE are kept with the address that made them (this hook's caller: the game's exe or its library, or one of RiotFix's own passes) and written beside the first sprites left alone for it. */
+static struct { DWORD Value, Caller; unsigned Frame; } ZenableLast[4];
+static unsigned ZenableWrites;
+static HRESULT STDMETHODCALLTYPE WatchedState(void *Self, DWORD Index, DWORD Value) {
+    if (RiotFlashlightShadowBusy()) return OriginalState(Self, Index, Value);   /* 0.6.69c: RiotFix's own passes and the window (a state block puts the game's states back without going through here) are not the game's states */
+    States[Index & (StateCount - 1)] = Value;
+    if (Index == D3DRS_ZENABLE) {
+        ZenableLast[ZenableWrites & 3].Value = Value; ZenableLast[ZenableWrites & 3].Caller = (DWORD)(size_t)__builtin_return_address(0); ZenableLast[ZenableWrites & 3].Frame = Frame;
+        ZenableWrites++;
+    }
+    return OriginalState(Self, Index, Value);
+}
 static TextureFunctionType OriginalTexture;
-static HRESULT STDMETHODCALLTYPE WatchedTexture(void *Self, DWORD Stage, void *Texture) { if (Stage < 2) StageTexture[Stage] = Texture; return OriginalTexture(Self, Stage, Texture); }
-static HRESULT STDMETHODCALLTYPE WatchedStage(void *Self, DWORD Stage, DWORD Type, DWORD Value) { if (Stage < 4 && Type < 32) Stages[Stage][Type] = Value; return OriginalStage(Self, Stage, Type, Value); }
-static HRESULT STDMETHODCALLTYPE WatchedFvf(void *Self, DWORD Fvf) { CurrentFvf = Fvf; return OriginalFvf(Self, Fvf); }
-static HRESULT STDMETHODCALLTYPE WatchedDeclaration(void *Self, void *Declaration) { CurrentFvf = 0; return OriginalDeclaration(Self, Declaration); }
+static HRESULT STDMETHODCALLTYPE WatchedTexture(void *Self, DWORD Stage, void *Texture) { if (Stage < 2 && !RiotFlashlightShadowBusy()) StageTexture[Stage] = Texture; return OriginalTexture(Self, Stage, Texture); }
+/* 0.6.69d (measurement): the last 8 writes to stage 1 of the colour combiner (type, value, who, whether RiotFix held the device), for the log line of a sprite left alone for its stages. */
+static struct { DWORD Type, Value, Caller; unsigned Frame; int Held; } StageLast[8];
+static unsigned StageWrites;
+static HRESULT STDMETHODCALLTYPE WatchedStage(void *Self, DWORD Stage, DWORD Type, DWORD Value) {
+    if (Stage == 1 && (Type == D3DTSS_COLOROP || Type == D3DTSS_COLORARG1 || Type == D3DTSS_COLORARG2 || Type == D3DTSS_ALPHAOP)) {
+        StageLast[StageWrites & 7].Type = Type; StageLast[StageWrites & 7].Value = Value; StageLast[StageWrites & 7].Caller = (DWORD)(size_t)__builtin_return_address(0);
+        StageLast[StageWrites & 7].Frame = Frame; StageLast[StageWrites & 7].Held = RiotFlashlightShadowBusy(); StageWrites++;
+    }
+    if (Stage < 4 && Type < 32 && !RiotFlashlightShadowBusy()) Stages[Stage][Type] = Value;
+    return OriginalStage(Self, Stage, Type, Value);
+}
+static HRESULT STDMETHODCALLTYPE WatchedFvf(void *Self, DWORD Fvf) { if (!RiotFlashlightShadowBusy()) CurrentFvf = Fvf; return OriginalFvf(Self, Fvf); }
+static HRESULT STDMETHODCALLTYPE WatchedDeclaration(void *Self, void *Declaration) { if (!RiotFlashlightShadowBusy()) CurrentFvf = 0; return OriginalDeclaration(Self, Declaration); }
 static HRESULT STDMETHODCALLTYPE WatchedPixel(void *Self, void *Shader) {
     if (!RiotFlashlightShadowBusy()) GamePixel = Shader;
     return OriginalPixel(Self, Shader);
@@ -155,6 +184,7 @@ static HRESULT STDMETHODCALLTYPE WatchedTarget(void *Self, DWORD Index, void *Su
 
 /* 0 = the stages are not ones this module reproduces, 1 = stage 0 modulate and stage 1 off, 2 = stage 0 modulate and stage 1 ADD of the current result and the diffuse colour with no texture
  * (0.6.60b: the 0.6.60b log shows that this is the stage setup of every sprite refused in first person: colour = texture x diffuse + diffuse, the alpha from stage 0). */
+static unsigned KindSeen[4];   /* 0.6.69e: sprites by stage setup, per window: 1 stage 1 off, 2 ADD current + diffuse, 3 ADD current + current */
 static int StagesKind(void) {
     if (!(Stages[0][D3DTSS_COLOROP] == D3DTOP_MODULATE && Stages[0][D3DTSS_COLORARG1] == D3DTA_TEXTURE && Stages[0][D3DTSS_COLORARG2] == D3DTA_DIFFUSE &&
           Stages[0][D3DTSS_ALPHAOP] == D3DTOP_MODULATE && Stages[0][D3DTSS_ALPHAARG1] == D3DTA_TEXTURE && Stages[0][D3DTSS_ALPHAARG2] == D3DTA_DIFFUSE &&
@@ -162,6 +192,10 @@ static int StagesKind(void) {
     if (Stages[1][D3DTSS_COLOROP] == D3DTOP_DISABLE) return 1;
     if (Stages[1][D3DTSS_COLOROP] == D3DTOP_ADD && Stages[1][D3DTSS_COLORARG1] == D3DTA_CURRENT && Stages[1][D3DTSS_COLORARG2] == D3DTA_DIFFUSE && Stages[1][D3DTSS_ALPHAOP] == D3DTOP_DISABLE &&
         (Stages[2][D3DTSS_COLOROP] == D3DTOP_DISABLE || Stages[2][D3DTSS_COLOROP] == 0xFFFFFFFFu) && !StageTexture[1]) return 2;
+    /* 0.6.69e: the game's own setup for most sprites once the cache holds only the game's writes (0.6.69d log: stage 1 ADD of CURRENT and CURRENT, alpha off, no texture, 41211 of 41891 candidates in one
+     * window): the same shader as the two above, which is what the sprites got in every build up to 0.6.69b (the window's writes made the cache read "stage 1 off"). */
+    if (Stages[1][D3DTSS_COLOROP] == D3DTOP_ADD && Stages[1][D3DTSS_COLORARG1] == D3DTA_CURRENT && Stages[1][D3DTSS_COLORARG2] == D3DTA_CURRENT && Stages[1][D3DTSS_ALPHAOP] == D3DTOP_DISABLE &&
+        (Stages[2][D3DTSS_COLOROP] == D3DTOP_DISABLE || Stages[2][D3DTSS_COLOROP] == 0xFFFFFFFFu) && !StageTexture[1]) return 3;
     return 0;
 }
 
@@ -174,7 +208,6 @@ static void SetSamplers(void *Device) {
     SetSamplerRaw(Device, DepthSampler, D3DSAMP_SRGBTEXTURE, FALSE);
 }
 
-static unsigned WhyLines[3];
 
 /* The first few sprites left alone for a reason that may be the first-person ones: what exactly their states were (0.6.56q). Kind 0 stages, 1 depth test off, 2 stencil on. */
 static void WhyLeftAlone(int Kind, DWORD Dest, const float *V0, float Longest) {
@@ -194,9 +227,31 @@ static void WhyLeftAlone(int Kind, DWORD Dest, const float *V0, float Longest) {
             (unsigned long)Stages[1][D3DTSS_ALPHAOP], (unsigned long)Stages[1][D3DTSS_ALPHAARG1], (unsigned long)Stages[1][D3DTSS_ALPHAARG2], (unsigned long)Stages[1][D3DTSS_RESULTARG],
             (unsigned long)Stages[1][D3DTSS_TEXCOORDINDEX], (unsigned long)Stages[1][D3DTSS_TEXTURETRANSFORMFLAGS], StageTexture[1] ? "yes" : "no", StageTexture[0] ? "yes" : "no",
             (unsigned long)Stages[2][D3DTSS_COLOROP], (unsigned long)Stages[2][D3DTSS_ALPHAOP], (unsigned long)State(D3DRS_TEXTUREFACTOR), (unsigned long)((const DWORD *)V0)[4], (unsigned long)((const DWORD *)V0)[5]);
+        {   /* 0.6.69d: who wrote stage 1 last (type 1 colour op, 2 arg 1, 3 arg 2, 4 alpha op) */
+            char Text[900]; size_t Used = 0;
+            Text[0] = 0;
+            for (unsigned K = 0; K < 8 && K < StageWrites && Used + 110 < sizeof Text; K++) {
+                const unsigned Slot = (StageWrites - 1 - K) & 7;
+                char Where[96];
+                AddressName(StageLast[Slot].Caller, Where, sizeof Where);
+                Used += (size_t)snprintf(Text + Used, sizeof Text - Used, "%s%lu=%lu by %s (frame %u%s)", K ? "; " : "", (unsigned long)StageLast[Slot].Type, (unsigned long)StageLast[Slot].Value, Where, StageLast[Slot].Frame, StageLast[Slot].Held ? ", RiotFix held" : "");
+            }
+            Log("[softparticles]   last writes to stage 1 (newest first, %u in all): %s", StageWrites, Text);
+        }
     }
     if (WhyLines[Kind] >= 6) return;
     WhyLines[Kind]++;
+    if (Kind == 1) {   /* 0.6.69b: the last writes of D3DRS_ZENABLE, newest first, and who made them */
+        char Text[512]; size_t Used = 0;
+        Text[0] = 0;
+        for (unsigned K = 0; K < 4 && K < ZenableWrites && Used + 96 < sizeof Text; K++) {
+            const unsigned Slot = (ZenableWrites - 1 - K) & 3;
+            char Where[96];
+            AddressName(ZenableLast[Slot].Caller, Where, sizeof Where);
+            Used += (size_t)snprintf(Text + Used, sizeof Text - Used, "%s%lu by %s (frame %u)", K ? "; " : "", (unsigned long)ZenableLast[Slot].Value, Where, ZenableLast[Slot].Frame);
+        }
+        Log("[softparticles]   last writes of ZENABLE (newest first, %u in all): %s; flashlight %s", ZenableWrites, Text, LightOn ? "on" : "off");
+    }
     Log("[softparticles] left alone, %s (frame %u, %s sprite %.0f pixels, depth value %.6f): stage 0 colour op %lu args %lu %lu, alpha op %lu args %lu %lu, texcoord index %lu, transform %lu; stage 1 colour op %lu alpha op %lu; "
         "zenable %lu zwrite %lu zfunc %lu alphatest %lu ref %lu func %lu, stencil %lu, fog %lu, colourwrite %lu",
         Names[Kind], Frame, Dest == D3DBLEND_ONE ? "added" : "blended", (double)Longest, (double)V0[2],
@@ -235,29 +290,30 @@ static int TrySoft(void *Self, DWORD Type, UINT Primitives, const void *Data, UI
     if (State(D3DRS_ALPHABLENDENABLE) != 1 || State(D3DRS_SRCBLEND) != D3DBLEND_SRCALPHA || State(D3DRS_ZWRITEENABLE) != 0 || TargetFormat != D3DFMT_A8R8G8B8 || TargetWidth < 640) return 0;
     const DWORD Dest = State(D3DRS_DESTBLEND);
     if (Dest != D3DBLEND_ONE && Dest != D3DBLEND_INVSRCALPHA) return 0;
-    Candidates++;
+    Candidates++; ByLight[LightOn].Candidates++;
     const float *const Q = (const float *)Data;
     float Wide = Absolute(Q[24] - Q[0]), High = Absolute(Q[25] - Q[1]);
     if (Absolute(Q[8] - Q[0]) > Wide) Wide = Absolute(Q[8] - Q[0]);
     if (Absolute(Q[9] - Q[1]) > High) High = Absolute(Q[9] - Q[1]);
     const float Rough = Wide > High ? Wide : High;
-    if (State(D3DRS_ZENABLE) != 1) { Skipped[SkipNoDepthTest]++; if (Rough >= MinSize * (float)TargetHeight / 1080.0f) WhyLeftAlone(1, Dest, Q, Rough); return 0; }   /* drawn without a depth test: left as the game draws it (counted, to see how many) */
-    if (GamePixel) { Skipped[SkipPixelShader]++; return 0; }
-    if (CurrentFvf != ParticleFvf) { Skipped[SkipFormat]++; return 0; }
+    if (State(D3DRS_ZENABLE) != 1) { Miss(SkipNoDepthTest); if (Rough >= MinSize * (float)TargetHeight / 1080.0f) WhyLeftAlone(1, Dest, Q, Rough); return 0; }   /* drawn without a depth test: left as the game draws it (counted, to see how many) */
+    if (GamePixel) { Miss(SkipPixelShader); return 0; }
+    if (CurrentFvf != ParticleFvf) { Miss(SkipFormat); return 0; }
     const int StageKind = StagesKind();   /* 1 or 2: 2 has a stage 1 that adds the diffuse colour, which the game does not show (0.6.60f), so both use the same shader */
-    if (!StageKind) { Skipped[SkipStages]++; if (Rough >= MinSize * (float)TargetHeight / 1080.0f) WhyLeftAlone(0, Dest, Q, Rough); return 0; }
+    if (StageKind) KindSeen[StageKind]++;
+    if (!StageKind) { Miss(SkipStages); if (Rough >= MinSize * (float)TargetHeight / 1080.0f) WhyLeftAlone(0, Dest, Q, Rough); return 0; }
     int StencilTwoPass = 0;
     if (State(D3DRS_STENCILENABLE) == 1) { StencilTwoPass = StencilWrites(); LogStencil(StencilTwoPass); }
-    if (!CameraKnown) { Skipped[SkipCamera]++; return 0; }
+    if (!CameraKnown) { Miss(SkipCamera); return 0; }
     IDirect3DDevice9 *const Device = (IDirect3DDevice9 *)Self;
     IDirect3DTexture9 *const Depth = (IDirect3DTexture9 *)RiotDepthTexture();
-    if (!Depth) { Skipped[SkipDepth]++; return 0; }
+    if (!Depth) { Miss(SkipDepth); return 0; }
     if (Depth != KnownDepth) {
         D3DSURFACE_DESC Desc;
-        if (FAILED(IDirect3DTexture9_GetLevelDesc(Depth, 0, &Desc))) { Skipped[SkipDepth]++; return 0; }
+        if (FAILED(IDirect3DTexture9_GetLevelDesc(Depth, 0, &Desc))) { Miss(SkipDepth); return 0; }
         KnownDepth = Depth; DepthWidth = Desc.Width; DepthHeight = Desc.Height;
     }
-    if (TargetWidth != DepthWidth || TargetHeight != DepthHeight) { Skipped[SkipDepth]++; return 0; }
+    if (TargetWidth != DepthWidth || TargetHeight != DepthHeight) { Miss(SkipDepth); return 0; }
 
     /* The four vertices: x, y, z, rhw, diffuse, specular, u, v. Screen position as an affine function of (u, v), from the first, second and fourth; the third is the check. */
     const float *const V0 = (const float *)Data, *const V1 = V0 + 8, *const V2 = V0 + 16, *const V3 = V0 + 24;
@@ -266,21 +322,21 @@ static int TrySoft(void *Self, DWORD Type, UINT Primitives, const void *Data, UI
     const float *const Corner[4] = { V0, V1, V2, V3 };
     for (int K = 0; K < 4; K++) {
         const float Below = Corner[K][2] - CameraA;
-        if (!(Below < -1e-7f) || !(Corner[K][2] > 0.0f)) { Skipped[SkipShape]++; return 0; }
+        if (!(Below < -1e-7f) || !(Corner[K][2] > 0.0f)) { Miss(SkipShape); return 0; }
         W[K] = CameraB / Below;
         WorldDepth += W[K] * 0.25f;
         if (W[K] < Lowest) Lowest = W[K];
         if (W[K] > Highest) Highest = W[K];
     }
-    if (!(WorldDepth > 1.0f) || Highest - Lowest > 0.1f * WorldDepth) { Skipped[SkipShape]++; return 0; }   /* a flat sprite facing the camera has one depth */
+    if (!(WorldDepth > 1.0f) || Highest - Lowest > 0.1f * WorldDepth) { Miss(SkipShape); return 0; }   /* a flat sprite facing the camera has one depth */
     const float Du1 = V1[6] - V0[6], Dv1 = V1[7] - V0[7], Du3 = V3[6] - V0[6], Dv3 = V3[7] - V0[7];
     const float Det = Du1 * Dv3 - Dv1 * Du3;
-    if (Absolute(Det) < 1e-6f) { Skipped[SkipShape]++; return 0; }
+    if (Absolute(Det) < 1e-6f) { Miss(SkipShape); return 0; }
     const float E1x = V1[0] - V0[0], E1y = V1[1] - V0[1], E3x = V3[0] - V0[0], E3y = V3[1] - V0[1];
     const float Eux = (E1x * Dv3 - E3x * Dv1) / Det, Euy = (E1y * Dv3 - E3y * Dv1) / Det;
     const float Evx = (Du1 * E3x - Du3 * E1x) / Det, Evy = (Du1 * E3y - Du3 * E1y) / Det;
     const float Bx = V0[0] - V0[6] * Eux - V0[7] * Evx, By = V0[1] - V0[6] * Euy - V0[7] * Evy;   /* the position at (u, v) = (0, 0) */
-    if (Absolute(Bx + V2[6] * Eux + V2[7] * Evx - V2[0]) > 0.75f || Absolute(By + V2[6] * Euy + V2[7] * Evy - V2[1]) > 0.75f) { Skipped[SkipShape]++; return 0; }
+    if (Absolute(Bx + V2[6] * Eux + V2[7] * Evx - V2[0]) > 0.75f || Absolute(By + V2[6] * Euy + V2[7] * Evy - V2[1]) > 0.75f) { Miss(SkipShape); return 0; }
     float Left = V0[0], Right = V0[0], Top = V0[1], Bottom = V0[1];
     for (int K = 1; K < 4; K++) {
         if (Corner[K][0] < Left) Left = Corner[K][0];
@@ -289,7 +345,7 @@ static int TrySoft(void *Self, DWORD Type, UINT Primitives, const void *Data, UI
         if (Corner[K][1] > Bottom) Bottom = Corner[K][1];
     }
     const float Longest = Right - Left > Bottom - Top ? Right - Left : Bottom - Top;
-    if (Longest < MinSize * (float)TargetHeight / 1080.0f) { Skipped[SkipSmall]++; return 0; }
+    if (Longest < MinSize * (float)TargetHeight / 1080.0f) { Miss(SkipSmall); return 0; }
 
     IDirect3DPixelShader9 **const Slot = Mode == 2 ? &ViewShader : &SoftShader;
     if (!*Slot) {
@@ -330,7 +386,7 @@ static int TrySoft(void *Self, DWORD Type, UINT Primitives, const void *Data, UI
         return 0;   /* nothing was drawn by a failed call: the game's own call follows */
     }
     Failures = 0;
-    Softened[Dest == D3DBLEND_ONE ? 0 : 1]++;
+    Softened[Dest == D3DBLEND_ONE ? 0 : 1]++; ByLight[LightOn].Softened[Dest == D3DBLEND_ONE ? 0 : 1]++;
     TotalSoftened++;
     return 1;
 }
@@ -344,12 +400,21 @@ static void BeforePresent(void *Device) {
     (void)Device;
     Frame++;
     ChooseCamera();
+    { float Pose[6][4]; LightOn = RiotFlashlightShadowSpotPose(Pose) ? 1 : 0; ByLight[LightOn].Frames++; }
     if (LinesWritten < MostLines && (Frame % 600) == 0) {
         LinesWritten++;
         Log("[softparticles] frame %u: %u softened so far (%u added, %u blended in this window), of %u candidate sprites; left alone: %u small (under %g pixels), %u with the depth test off, %u with a pixel shader set, %u in another vertex format, "
             "%u with other texture stages, %u with stencil on, %u without a camera, %u without a depth texture of the target's size, %u not flat quads; %u draws failed in all",
             Frame, TotalSoftened, Softened[0], Softened[1], Candidates, Skipped[SkipSmall], (double)MinSize, Skipped[SkipNoDepthTest], Skipped[SkipPixelShader], Skipped[SkipFormat], Skipped[SkipStages], Skipped[SkipStencil], Skipped[SkipCamera],
             Skipped[SkipDepth], Skipped[SkipShape], FailedTotal);
+        for (int L = 1; L >= 0; L--)   /* 0.6.69a */
+            Log("[softparticles]   flashlight %s: %u frames, %u candidate sprites, %u added, %u blended; left alone: %u small, %u with the depth test off, %u with a pixel shader set, %u in another vertex format, %u with other texture stages, %u with stencil on, %u without a camera, %u without a depth texture, %u not flat quads",
+                L ? "on" : "off", ByLight[L].Frames, ByLight[L].Candidates, ByLight[L].Softened[0], ByLight[L].Softened[1], ByLight[L].Skipped[SkipSmall], ByLight[L].Skipped[SkipNoDepthTest], ByLight[L].Skipped[SkipPixelShader],
+                ByLight[L].Skipped[SkipFormat], ByLight[L].Skipped[SkipStages], ByLight[L].Skipped[SkipStencil], ByLight[L].Skipped[SkipCamera], ByLight[L].Skipped[SkipDepth], ByLight[L].Skipped[SkipShape]);
+        Log("[softparticles]   stage setups of the sprites that got past the earlier tests in this window: stage 1 off %u, ADD current + diffuse %u, ADD current + current %u", KindSeen[1], KindSeen[2], KindSeen[3]);
+        memset(KindSeen, 0, sizeof KindSeen);
+        memset(ByLight, 0, sizeof ByLight);
+        WhyLines[1] = 0;   /* 0.6.69a: the first few sprites left alone for the depth test are written again in each window, to see their states with the flashlight on and off */
         Candidates = 0;
         Softened[0] = Softened[1] = 0;
         memset(Skipped, 0, sizeof Skipped);

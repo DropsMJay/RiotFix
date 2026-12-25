@@ -47,6 +47,7 @@
 #include "RiotLightWire.h"
 #include "RiotPixelShaderData.h"
 #include "RiotDevice.h"
+#include "RiotTexture.h"
 #define COBJMACROS
 #include <d3d9.h>
 #include <stdio.h>
@@ -342,7 +343,7 @@ static unsigned RewriteDirectional(const DWORD *Code, const Found *F, DWORD *Out
 }
 
 /* ================================================================ The pixel path */
-enum { SlotSetTexture = 65, SlotSetTextureStageState = 67, SlotDrawPrimitive = 81, SlotDrawIndexedPrimitive = 82, SlotSetVertexShader = 92,
+enum { SlotCreateTexture = 23, SlotSetTexture = 65, SlotSetTextureStageState = 67, SlotDrawPrimitive = 81, SlotDrawIndexedPrimitive = 82, SlotSetVertexShader = 92,
        SlotSetVertexShaderConstantF = 94, SlotSetPixelShader = 107, SlotSetPixelShaderConstantF = 109, TableSize = 4096, Stages = 4,
        ConstantsKept = 96, MostFallbackLines = 8, ReasonCount = 8 };
 typedef HRESULT (STDMETHODCALLTYPE *SetVertexConstantType)(void *, UINT, const float *, UINT);
@@ -353,7 +354,7 @@ typedef HRESULT (STDMETHODCALLTYPE *SetTextureType)(void *, DWORD, void *);
 typedef HRESULT (STDMETHODCALLTYPE *DrawType)(void *, DWORD, UINT, UINT);
 typedef HRESULT (STDMETHODCALLTYPE *DrawIndexedType)(void *, DWORD, INT, UINT, UINT, UINT, UINT);
 
-typedef struct { void *Shader; int Slot, Cap, PlainTransform, Rewritten; int Kind, Lights, Points, LightSlot[11]; void *Variant, *Pixel; } SpotShader;   /* Rewritten 0: only kept so the shadow map can record its draws; Kind 0 spot, 1 directional only (Variant: the shader with the light left out), -1 neither */
+typedef struct { void *Shader; int Slot, Cap, PlainTransform, Rewritten; int Kind, Lights, Points, LightSlot[11]; void *Variant, *Pixel; int Plain; } SpotShader;   /* Rewritten 0: only kept so the shadow map can record its draws; Kind 0 spot, 1 directional only (Variant: the shader with the light left out), -1 neither */
 static SpotShader SpotShaders[TableSize];
 static float ReachScale = 1.0f, BrightnessScale = 1.0f;   /* 0.6.61l: [AdvancedVideo] fFlashlightLength and fFlashlightRadius, live in the window */
 float RiotFlashlightReachScale(void) { return ReachScale; }
@@ -505,7 +506,7 @@ static void AddSpotShader(void *Shader, int Slot, int Cap, int PlainTransform, i
 static void AddDirectionalShader(void *Shader, void *Variant, void *Pixel, const Found *F) {
     SpotShader *const E = NewEntry(Shader);
     if (!E) return;
-    E->Kind = 1; E->Variant = Variant; E->Pixel = Pixel; E->Lights = F->Lights; E->Points = F->Points;
+    E->Kind = 1; E->Variant = Variant; E->Pixel = Pixel; E->Lights = F->Lights; E->Points = F->Points; E->Plain = F->PlainTransform;   /* Plain: 0.6.70b, for the Fresnel test (PlainTransform stays 0 here: the glow code reads it) */
     for (int I = 0; I < F->Lights; I++) E->LightSlot[I] = F->LightSlot[I];
 }
 
@@ -564,6 +565,68 @@ static HRESULT STDMETHODCALLTYPE WatchedSetTexture(void *Self, DWORD Index, void
     if (RiotFlashlightShadowBusy()) return OriginalSetTexture(Self, Index, Texture);
     if (Index == 0) StageZeroTexture = Texture;
     return OriginalSetTexture(Self, Index, Texture);
+}
+
+
+/* 0.6.70l: which Direct3D texture belongs to which package of the game. The texture reader (RiotTexture) knows the id of the texture it is reading; a texture that Direct3D makes while the
+ * reader runs on the same thread is that one. [AdvancedVideo] sFresnelPackages lists the packages the rim light is drawn on (10 = NPCs in The Suffering; empty or "all" = every draw). */
+enum { TextureMapSize = 32768 };
+typedef struct { void *volatile Texture; volatile DWORD Id; } TextureMapEntry;
+static TextureMapEntry TextureMap[TextureMapSize];
+typedef HRESULT (STDMETHODCALLTYPE *CreateTextureType)(void *, UINT, UINT, UINT, DWORD, DWORD, DWORD, void **, void *);
+static CreateTextureType OriginalCreateTexture;
+static unsigned long long FresnelPackageMask;   /* bit n: package n; 0 = every package */
+static char FresnelPackageText[64];
+static volatile LONG TexturesInReader, TexturesOutside, TexturesLogged;
+static unsigned FresnelByPackage[65], FresnelPackageRefused, FresnelPackageAllowed, FresnelPackageLines;   /* [64] = no package known for the stage-0 texture */
+
+static void TextureMapSet(void *Texture, DWORD Id) {
+    unsigned Slot = (unsigned)(((size_t)Texture >> 4) * 2654435761u) % TextureMapSize;
+    for (unsigned Step = 0; Step < 64; Step++, Slot = (Slot + 1) % TextureMapSize) {
+        if (TextureMap[Slot].Texture == Texture) { TextureMap[Slot].Id = Id; return; }
+        if (!TextureMap[Slot].Texture) { TextureMap[Slot].Id = Id; TextureMap[Slot].Texture = Texture; return; }
+    }
+    TextureMap[Slot].Id = Id; TextureMap[Slot].Texture = Texture;   /* crowded: the last slot of the run is given up */
+}
+
+static DWORD TextureMapGet(void *Texture) {
+    if (!Texture) return 0;
+    unsigned Slot = (unsigned)(((size_t)Texture >> 4) * 2654435761u) % TextureMapSize;
+    for (unsigned Step = 0; Step < 64; Step++, Slot = (Slot + 1) % TextureMapSize) {
+        if (TextureMap[Slot].Texture == Texture) return TextureMap[Slot].Id;
+        if (!TextureMap[Slot].Texture) return 0;
+    }
+    return 0;
+}
+
+/* 0.6.70w: the resource a texture was made from (package << 16 | resource), 0 when it is not known (made outside the game's reader, or the pixel path is off). The water reflection uses it. */
+unsigned long RiotTextureIdOf(void *Texture) { return (unsigned long)TextureMapGet(Texture); }
+
+static HRESULT STDMETHODCALLTYPE WatchedCreateTexture(void *Self, UINT Width, UINT Height, UINT Levels, DWORD Usage, DWORD Format, DWORD Pool, void **Texture, void *Shared) {
+    const HRESULT Result = OriginalCreateTexture(Self, Width, Height, Levels, Usage, Format, Pool, Texture, Shared);
+    if (FAILED(Result) || !Texture || !*Texture) return Result;
+    const unsigned long Id = RiotTextureReadingId();
+    if (Id) {
+        InterlockedIncrement(&TexturesInReader);
+        TextureMapSet(*Texture, (DWORD)Id);
+        if (InterlockedIncrement(&TexturesLogged) <= 4) Log("[fresnel] texture %p (%ux%u, %u levels, format %lu, pool %lu) was made while the game's reader read %lu_%04lX", *Texture, Width, Height, Levels, (unsigned long)Format, (unsigned long)Pool, Id >> 16, Id & 0xFFFF);
+    } else {
+        InterlockedIncrement(&TexturesOutside);
+        if (TextureMapGet(*Texture)) TextureMapSet(*Texture, 0);   /* the address is another texture's now */
+    }
+    return Result;
+}
+
+static unsigned long long ParsePackages(const char *Text) {
+    unsigned long long Mask = 0;
+    for (const char *P = Text; *P; ) {
+        if (*P >= '0' && *P <= '9') {
+            unsigned long Number = 0;
+            while (*P >= '0' && *P <= '9') Number = Number * 10 + (unsigned long)(*P++ - '0');
+            if (Number < 64) Mask |= 1ull << Number;
+        } else P++;
+    }
+    return Mask;
 }
 
 /* Puts our pixel shader and its constants in when the draw is a flashlight draw the shader can reproduce; returns 1 then. */
@@ -743,7 +806,11 @@ static int Prepare(void *Device) {
     for (int I = 0; I < 3; I++) Data[5][I] = Constants[82][I] * Half;
     Data[6][0] = 1.0e-10f;
     Data[7][0] = UseTexture; Data[7][1] = UseDiffuse;
-    RiotFlashlightShadowLookup(Device, &Constants[0][0], Constants[E->Slot], Constants[E->Slot + 1], Data[1][3], Data[8]);
+    Data[6][2] = 1.0f; Data[6][3] = 1.0f; Data[7][2] = -1.0f; Data[7][3] = 1.0f;   /* 0.6.76a: the near map's numbers (k, 1, T, 1 / k): T < 0, the full map everywhere */
+    if (RiotFlashlightShadowLookup(Device, &Constants[0][0], Constants[E->Slot], Constants[E->Slot + 1], Data[1][3], Data[8])) {
+        float Near[4];
+        if (RiotFlashlightShadowCascade(Device, 0, Near)) { Data[6][2] = Near[0]; Data[6][3] = Near[1]; Data[7][2] = Near[2]; Data[7][3] = Near[3]; }
+    }
     if (ConeWall) {   /* 0.6.48q: c14 for the cone; without a map (c11.x = 0) the width stays 1 */
         if (Data[11][0] > 0.0f) { const float Span = ConeFar - ConeNear; Data[14][0] = 1.0f / Span; Data[14][1] = -ConeNear / Span; }   /* 0.6.48t: Near and Far are fractions of the reach, and the map holds distance / reach */
         else { Data[14][0] = 0.0f; Data[14][1] = 1.0f; }
@@ -995,7 +1062,9 @@ static int PrepareProjection(void *Device) {
     Data[0][0] = 1.0f; Data[0][2] = 0.5f;
     for (int I = 0; I < 3; I++) Data[1][I] = ProjectionPose[5][I];
     Data[2][0] = MaskView == 0 ? 1.0f : 0.0f; Data[2][1] = MaskView == 1 ? 1.0f : 0.0f; Data[2][2] = MaskView == 2 ? 1.0f : 0.0f;
+    Data[3][0] = 1.0f; Data[3][1] = 1.0f; Data[3][2] = -1.0f; Data[3][3] = 1.0f;   /* 0.6.76a: the near map's numbers, as in the flashlight's shader but in c3 */
     if (!RiotFlashlightShadowLookupMask(Device, &Constants[0][0], ProjectionPose[4], ProjectionPose[5], ProjectionPose[5][3], Data[8])) { MaskNoMap++; return 0; }
+    { float Near[4]; if (RiotFlashlightShadowCascade(Device, 1, Near)) { Data[3][0] = Near[0]; Data[3][1] = Near[1]; Data[3][2] = Near[2]; Data[3][3] = Near[3]; } }
     OriginalSetPixelConstant(Device, 0, &Data[0][0], 14);
     OriginalSetVertexShader(Device, E->Variant);
     OriginalSetPixelShader(Device, MaskPixel);
@@ -1055,7 +1124,9 @@ static void RecordCutout(void *Self, int Indexed, DWORD Type, INT Base, UINT Min
 /* 0.6.58a: the point lights a draw's vertex shader lights with (the last Points of its Lights), for the glow */
 static void NoteGlow(void) {
     const SpotShader *const E = CurrentSpot && CurrentSpot->Points > 0 ? CurrentSpot : CurrentDirectional;
-    if (!E || !E->PlainTransform || E->Points <= 0 || E->Points > E->Lights || E->Lights > 11) return;
+    /* 0.6.70al: a directional entry keeps PlainTransform at 0 (AddDirectionalShader), so this test refused every shader the game uses with the flashlight off, and the glow of the fire and the lamps
+     * came only from the flashlight's own shaders: with the flashlight off no light was noted (the logs: glows drawn = about 4.3 per frame with a beam pass, none without). Its own field is Plain. */
+    if (!E || !(E == CurrentSpot ? E->PlainTransform : E->Plain) || E->Points <= 0 || E->Points > E->Lights || E->Lights > 11) return;
     RiotVolumeFogNoteLights((const float (*)[4])Constants, E->LightSlot + (E->Lights - E->Points), E->Points);
 }
 
@@ -1168,8 +1239,218 @@ static void BigNote(void *Self, int Indexed, DWORD Type, UINT Vertices, UINT Pri
     if (Vertices > G->MostVertices) G->MostVertices = Vertices;
 }
 
+
+/* ================================================================ Fresnel (rim light), 0.6.70b to 0.6.70m
+ * [AdvancedVideo] iFresnel = 1 draws, after each lit draw the pixel path knows (a vertex shader with the plain transform that has a spot block or only directional lights), the same triangles
+ * once more, added to the scene, with shaders of our own (FresnelVertex.vsh, FresnelPixel.psh): the colour is sin^2 of the angle between the surface normal and the direction to the camera, to a power
+ * (fFresnelPower), times a strength (fFresnelStrength) and the texture's own colour (0.6.70z: no colour options any more). The draws that get it are chosen by the package of their stage-0 texture (sFresnelPackages).
+ * The camera in the object's own space is worked out from the draw's matrix (c0 to c3, the columns of world x view x projection): it is the point where the clip x, y and w are all zero.
+ * Red, green and blue only are written (0.6.70c): the game's flashlight reads the destination alpha as its cone (the mask draws write alpha alone, the lit draws blend with it), so an overlay that added to alpha put out the flashlight.
+ * The draw goes through its own small state block, which keeps the states it changes (the device is a pure one: they cannot be read), and the watchers are held while it is drawn. */
+static int FresnelOn;
+static float FresnelPower = 16.0f, FresnelStrength = 0.213f, FresnelLight = 1.0f, FresnelLightGain = 4.0f;   /* 0.6.70y: FresnelLight 0 adds the rim, 1 multiplies the lit picture by it (so the light shows in it), between is both */
+static IDirect3DVertexShader9 *FresnelVertex;
+static IDirect3DPixelShader9 *FresnelPixel;
+static IDirect3DStateBlock9 *FresnelSaved;
+static int FresnelGaveUp;
+static float FresnelFirstDraw, FresnelLastDraw;   /* 0.6.70v, measurement: only the overlay draws numbered First to Last in each frame are made (0 = no limit on that side) */
+static unsigned FresnelFrameSeen, FresnelIndex, FresnelRangeLogged, FresnelRangeFirst = 0xFFFFFFFFu, FresnelRangeLast = 0xFFFFFFFFu;
+static unsigned FresnelNoNormal, FresnelNoTexcoord, FresnelOddNormal, FresnelSkipLines, FresnelBlendedDraws, FresnelTestedDraws, FresnelDraws, FresnelNoCamera, FresnelByKind[2], FresnelPassThrough, FresnelLines, FresnelNotWanted, FresnelFailLines, FresnelPresentLines, FresnelCaptureFailed;
+static float FresnelFirstCamera[3];
+
+static int FresnelCamera(const float (*C)[4], float Out[3]) {
+    const double A[3][3] = { { C[0][0], C[0][1], C[0][2] }, { C[1][0], C[1][1], C[1][2] }, { C[3][0], C[3][1], C[3][2] } };   /* clip x, y and w are the dot products with c0, c1 and c3 */
+    const double B[3] = { -(double)C[0][3], -(double)C[1][3], -(double)C[3][3] };
+    double Scale = 1.0;
+    for (int R = 0; R < 3; R++) Scale *= sqrt(A[R][0] * A[R][0] + A[R][1] * A[R][1] + A[R][2] * A[R][2]);
+    const double Det = A[0][0] * (A[1][1] * A[2][2] - A[1][2] * A[2][1]) - A[0][1] * (A[1][0] * A[2][2] - A[1][2] * A[2][0]) + A[0][2] * (A[1][0] * A[2][1] - A[1][1] * A[2][0]);
+    if (!(Scale > 0.0) || fabs(Det) < 1.0e-9 * Scale) return 0;
+    for (int Column = 0; Column < 3; Column++) {
+        double M[3][3];
+        for (int R = 0; R < 3; R++) for (int K = 0; K < 3; K++) M[R][K] = K == Column ? B[R] : A[R][K];
+        Out[Column] = (float)((M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0]) + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0])) / Det);
+    }
+    return 1;
+}
+
+static int FresnelPrepare(IDirect3DDevice9 *D) {
+    if (FresnelGaveUp) return 0;
+    if (FresnelSaved) return 1;
+    if (!FresnelVertex || !FresnelPixel) {
+        const HRESULT V = IDirect3DDevice9_CreateVertexShader(D, (const DWORD *)RiotShaderFresnelVertex, &FresnelVertex);
+        const HRESULT P = IDirect3DDevice9_CreatePixelShader(D, (const DWORD *)RiotShaderFresnelPixel, &FresnelPixel);
+        Log("[fresnel] vertex shader (vs_1_1, %u dwords) answered 0x%08lX, pixel shader (ps_2_0, %u dwords) answered 0x%08lX", RiotShaderFresnelVertexDwords, (unsigned long)V, RiotShaderFresnelPixelDwords, (unsigned long)P);
+        if (FAILED(V) || FAILED(P) || !FresnelVertex || !FresnelPixel) { FresnelGaveUp = 1; return 0; }
+    }
+    static const float Zero[4][4] = { { 0 } };
+    RiotFlashlightShadowHold(1);
+    RiotDeviceRepairTable(D, "the start of the state block");
+    HRESULT Hr = IDirect3DDevice9_BeginStateBlock(D);
+    if (SUCCEEDED(Hr)) {   /* what is set here is only recorded: it names the states Capture and Apply will take and put back */
+        IDirect3DDevice9_SetRenderState(D, D3DRS_ZENABLE, 1);
+        IDirect3DDevice9_SetRenderState(D, D3DRS_ZWRITEENABLE, 0);
+        IDirect3DDevice9_SetRenderState(D, D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+        IDirect3DDevice9_SetRenderState(D, D3DRS_ALPHABLENDENABLE, 1);
+        IDirect3DDevice9_SetRenderState(D, D3DRS_SRCBLEND, D3DBLEND_ONE);
+        IDirect3DDevice9_SetRenderState(D, D3DRS_DESTBLEND, D3DBLEND_ONE);
+        IDirect3DDevice9_SetRenderState(D, D3DRS_BLENDOP, D3DBLENDOP_ADD);
+        IDirect3DDevice9_SetRenderState(D, D3DRS_ALPHATESTENABLE, 0);
+        IDirect3DDevice9_SetRenderState(D, D3DRS_STENCILENABLE, 0);
+        IDirect3DDevice9_SetRenderState(D, D3DRS_FOGENABLE, 0);
+        IDirect3DDevice9_SetRenderState(D, D3DRS_COLORWRITEENABLE, 7);
+        IDirect3DDevice9_SetVertexShader(D, FresnelVertex);
+        IDirect3DDevice9_SetPixelShader(D, FresnelPixel);
+        IDirect3DDevice9_SetPixelShaderConstantF(D, 0, &Zero[0][0], 4);
+        Hr = IDirect3DDevice9_EndStateBlock(D, &FresnelSaved);
+    }
+    RiotFlashlightShadowHold(0);
+    RiotDeviceRepairTable(D, "EndStateBlock");   /* 0.6.70k: a hooked table that was rewritten is put back, and the log says after which call */
+    if (FAILED(Hr) || !FresnelSaved) { Log("[fresnel] the state block could not be made (0x%08lX): no Fresnel", (unsigned long)Hr); FresnelSaved = NULL; FresnelGaveUp = 1; return 0; }
+    return 1;
+}
+
+/* After the game's draw and the pixel path's own clean-up: the same triangles again, with the rim light. */
+static void FresnelDraw(void *Self, int Indexed, DWORD Type, INT Base, UINT Min, UINT Vertices, UINT Start, UINT Count, int Kind) {
+    float Camera[3];
+    if (!FresnelCamera((const float (*)[4])Constants, Camera)) {
+        if (!FresnelNoCamera && FresnelFailLines < 8) { FresnelFailLines++; Log("[fresnel] 0.6.70d: no camera in the matrix (c0 %g %g %g %g, c1 %g %g %g %g, c3 %g %g %g %g), overlay draws so far %u", (double)Constants[0][0], (double)Constants[0][1], (double)Constants[0][2], (double)Constants[0][3], (double)Constants[1][0], (double)Constants[1][1], (double)Constants[1][2], (double)Constants[1][3], (double)Constants[3][0], (double)Constants[3][1], (double)Constants[3][2], (double)Constants[3][3], FresnelDraws); }
+        FresnelNoCamera++; return;
+    }
+    IDirect3DDevice9 *const D = (IDirect3DDevice9 *)Self;
+    if (Frames != FresnelFrameSeen) { FresnelFrameSeen = Frames; FresnelIndex = 0; }
+    FresnelIndex++;
+    const unsigned RangeFirst = FresnelFirstDraw > 0.5f ? (unsigned)(FresnelFirstDraw + 0.5f) : 0u, RangeLast = FresnelLastDraw > 0.5f ? (unsigned)(FresnelLastDraw + 0.5f) : 0u;
+    if ((RangeFirst && FresnelIndex < RangeFirst) || (RangeLast && FresnelIndex > RangeLast)) return;
+    /* 0.6.70u: the overlay's vertex shader reads a normal (v3) and a texture coordinate (v1) by usage. A draw whose vertex declaration has no float3 normal gets the zero vector for it, and then
+       sin^2 is 1 on every pixel: a flat, full-strength rim over the whole triangle, which would be the translucent planes and shards seen on enemies (0.6.70s video). Such draws are left alone, and counted. */
+    {
+        IDirect3DVertexDeclaration9 *Declaration = NULL;
+        int HasNormal = 0, HasUv = 0, OddNormal = 0;
+        D3DVERTEXELEMENT9 Element[MAXD3DDECLLENGTH + 1]; UINT N = 0;
+        if (SUCCEEDED(IDirect3DDevice9_GetVertexDeclaration(D, &Declaration)) && Declaration) {
+            if (SUCCEEDED(IDirect3DVertexDeclaration9_GetDeclaration(Declaration, Element, &N)))
+                for (UINT E = 0; E < N && Element[E].Stream != 0xFF; E++) {
+                    if (Element[E].Usage == D3DDECLUSAGE_NORMAL && Element[E].UsageIndex == 0) { if (Element[E].Type == D3DDECLTYPE_FLOAT3) HasNormal = 1; else OddNormal = 1; }
+                    if (Element[E].Usage == D3DDECLUSAGE_TEXCOORD && Element[E].UsageIndex == 0 && Element[E].Type == D3DDECLTYPE_FLOAT2) HasUv = 1;
+                }
+            IDirect3DVertexDeclaration9_Release(Declaration);
+            if (!HasNormal || !HasUv) {
+                if (!HasNormal) { if (OddNormal) FresnelOddNormal++; else FresnelNoNormal++; } else FresnelNoTexcoord++;
+                if (FresnelSkipLines < 10) {
+                    char Text[600]; int Len = 0;
+                    for (UINT E = 0; E < N && Element[E].Stream != 0xFF && Len < 520; E++) Len += snprintf(Text + Len, sizeof Text - (size_t)Len, " [s%u +%u type %u usage %u/%u]", (unsigned)Element[E].Stream, (unsigned)Element[E].Offset, (unsigned)Element[E].Type, (unsigned)Element[E].Usage, (unsigned)Element[E].UsageIndex);
+                    FresnelSkipLines++;
+                    Log("[fresnel] 0.6.70u: a draw of the character package left without the rim (%s):%s; %u vertices, %u primitives", !HasNormal ? (OddNormal ? "its normal is not a float3" : "no normal in its vertex declaration") : "no float2 texture coordinate", Text, Vertices, Count);
+                }
+                return;
+            }
+        }
+    }
+    if (!FresnelPrepare(D)) return;
+    { const HRESULT Hr = IDirect3DStateBlock9_Capture(FresnelSaved); if (FAILED(Hr)) { if (!FresnelCaptureFailed++ && FresnelFailLines < 8) { FresnelFailLines++; Log("[fresnel] 0.6.70d: Capture refused 0x%08lX, overlay draws so far %u", (unsigned long)Hr, FresnelDraws); } return; } }
+    RiotDeviceRepairTable(D, "Capture");
+    RiotFlashlightShadowHold(1);
+    /* 0.6.70s: the game's own alpha handling is read before the states are changed. The overlay used to cover every pixel of a quad, so a billboard, a decal or a leaf card
+       (alpha tested or blended, in a package-10 texture) got a rim over its whole area, the shards seen on enemies. Now the shader drops the pixels the game's alpha test drops, and scales the rim by the
+       texture's alpha on a blended draw. */
+    const unsigned GameBlend = SurveyRaw(D, D3DRS_ALPHABLENDENABLE), GameTest = SurveyRaw(D, D3DRS_ALPHATESTENABLE), GameFunc = SurveyRaw(D, D3DRS_ALPHAFUNC), GameRef = SurveyRaw(D, D3DRS_ALPHAREF) & 255u;
+    float DropBelow = -1.0f;   /* no test: nothing is dropped */
+    if (GameTest == 1u && GameFunc == D3DCMP_GREATER) DropBelow = ((float)GameRef + 0.5f) / 255.0f;
+    else if (GameTest == 1u && GameFunc == D3DCMP_GREATEREQUAL) DropBelow = ((float)GameRef - 0.5f) / 255.0f;
+    const float ByAlpha = GameBlend == 1u ? 1.0f : 0.0f;
+    if (GameBlend == 1u) FresnelBlendedDraws++;
+    if (DropBelow >= 0.0f) FresnelTestedDraws++;
+    IDirect3DDevice9_SetRenderState(D, D3DRS_ZENABLE, 1);
+    IDirect3DDevice9_SetRenderState(D, D3DRS_ZWRITEENABLE, 0);
+    IDirect3DDevice9_SetRenderState(D, D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+    IDirect3DDevice9_SetRenderState(D, D3DRS_ALPHABLENDENABLE, 1);
+    IDirect3DDevice9_SetRenderState(D, D3DRS_SRCBLEND, D3DBLEND_ONE);
+    IDirect3DDevice9_SetRenderState(D, D3DRS_DESTBLEND, D3DBLEND_ONE);
+    IDirect3DDevice9_SetRenderState(D, D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    IDirect3DDevice9_SetRenderState(D, D3DRS_ALPHATESTENABLE, 0);   /* the shader does the test itself (texkill): the pixel shader's alpha is not the texture's */
+    IDirect3DDevice9_SetRenderState(D, D3DRS_STENCILENABLE, 0);
+    IDirect3DDevice9_SetRenderState(D, D3DRS_FOGENABLE, 0);
+    IDirect3DDevice9_SetRenderState(D, D3DRS_COLORWRITEENABLE, 7);
+    IDirect3DDevice9_SetVertexShader(D, FresnelVertex);
+    IDirect3DDevice9_SetPixelShader(D, FresnelPixel);
+    /* 0.6.70y: two passes at most. The additive one (source ONE) with strength x (1 - FresnelLight), the one that lets the light in (source = what is already on the screen, so the rim is dest x rim: a lamp's colour
+       tints it, a dark corner shows none) with strength x FresnelLight x FresnelLightGain. The gain is there because the lit picture is under 1: a plain multiply would be dimmer than the added rim. */
+    const float AddStrength = FresnelStrength * (1.0f - FresnelLight), LitStrength = FresnelStrength * FresnelLight * FresnelLightGain;
+    float Data[4][4] = { { Camera[0], Camera[1], Camera[2], 0.0f }, { FresnelPower * 0.5f, AddStrength, 1.0f, 0.0f }, { 0.0f, 0.0f, 0.0f, 0.0f }, { 1.0f, 0.05f, ByAlpha, DropBelow } };
+    if (RangeFirst || RangeLast) {   /* a range is set: its draws are described, up to 60 lines for each range */
+        if (RangeFirst != FresnelRangeFirst || RangeLast != FresnelRangeLast) { FresnelRangeFirst = RangeFirst; FresnelRangeLast = RangeLast; FresnelRangeLogged = 0; }
+        if (FresnelRangeLogged < 60) {
+            const DWORD Id = TextureMapGet(StageZeroTexture);
+            FresnelRangeLogged++;
+            Log("[fresnel] range %u..%u: frame %u draw %u: texture %u_%04X, %s, %u vertices, %u primitives, type %lu, blend %u test %u (func %u ref %u), camera in object (%g, %g, %g)", RangeFirst, RangeLast, Frames, FresnelIndex, Id ? (unsigned)(Id >> 16) : 0u, Id ? (unsigned)(Id & 0xFFFFu) : 0u,
+                Indexed ? "indexed" : "plain", Vertices, Count, (unsigned long)Type, GameBlend, GameTest, GameFunc, GameRef, (double)Camera[0], (double)Camera[1], (double)Camera[2]);
+        }
+    }
+    for (int Pass = 0; Pass < 2; Pass++) {
+        const float Strength = Pass == 0 ? AddStrength : LitStrength;
+        if (!(Strength > 0.0f)) continue;
+        Data[1][1] = Strength;
+        IDirect3DDevice9_SetPixelShaderConstantF(D, 0, &Data[0][0], 4);
+        IDirect3DDevice9_SetRenderState(D, D3DRS_SRCBLEND, Pass == 0 ? D3DBLEND_ONE : D3DBLEND_DESTCOLOR);
+        RiotDeviceRepairTable(D, "the overlay's states");
+        if (Indexed) IDirect3DDevice9_DrawIndexedPrimitive(D, (D3DPRIMITIVETYPE)Type, Base, Min, Vertices, Start, Count);
+        else IDirect3DDevice9_DrawPrimitive(D, (D3DPRIMITIVETYPE)Type, Start, Count);
+        RiotDeviceRepairTable(D, "the overlay's draw");
+    }
+    IDirect3DStateBlock9_Apply(FresnelSaved);
+    RiotFlashlightShadowHold(0);
+    RiotDeviceRepairTable(D, "Apply");
+    if (!FresnelDraws) { memcpy(FresnelFirstCamera, Camera, sizeof Camera); Log("[fresnel] the first overlay draw: the camera in the object's space (%g, %g, %g), %s draw, %u vertices, %u primitives", (double)Camera[0], (double)Camera[1], (double)Camera[2], Indexed ? "indexed" : "plain", Vertices, Count); }
+    FresnelDraws++; FresnelByKind[Kind]++;
+}
+
+static int FresnelWanted(void) { return FresnelOn && !FresnelGaveUp && ((CurrentSpot && CurrentSpot->PlainTransform) || (CurrentDirectional && CurrentDirectional->Plain)); }
+
+/* 0.6.70l: the stage-0 texture of the draw decides, by the package of the resource it was made from. With no texture made inside the reader so far there is nothing to go by and every draw counts. */
+/* 0.6.70aa: [AdvancedVideo] sFresnelTextures (textures that get the rim whatever their package) and sFresnelExcludeTextures (never), ids as package_resource like [Water]. */
+#define FresnelMostIds 64
+static unsigned long FresnelOnlyIds[FresnelMostIds], FresnelNeverIds[FresnelMostIds];
+static unsigned FresnelOnlyCount, FresnelNeverCount;
+static unsigned FresnelParseIds(const char *Text, unsigned long *Out) {
+    unsigned Count = 0;
+    for (const char *P = Text; *P && Count < FresnelMostIds; ) {
+        if (*P >= '0' && *P <= '9') {
+            unsigned long Package = 0, Resource = 0; int Ok = 0;
+            while (*P >= '0' && *P <= '9') Package = Package * 10 + (unsigned long)(*P++ - '0');
+            if (*P == '_') {
+                P++;
+                while ((*P >= '0' && *P <= '9') || (*P >= 'a' && *P <= 'f') || (*P >= 'A' && *P <= 'F')) { Resource = Resource * 16 + (unsigned long)(*P <= '9' ? *P - '0' : (*P | 32) - 'a' + 10); P++; Ok = 1; }
+            }
+            if (Ok && Package < 0x10000 && Resource < 0x10000) Out[Count++] = (Package << 16) | Resource;
+        } else P++;
+    }
+    return Count;
+}
+static int FresnelIdIn(const unsigned long *List, unsigned Count, unsigned long Id) { for (unsigned I = 0; I < Count; I++) if (List[I] == Id) return 1; return 0; }
+
+static int FresnelPackageOk(void) {
+    if (!FresnelPackageMask && !FresnelOnlyCount && !FresnelNeverCount) return 1;
+    if (!TexturesInReader) return 1;
+    const DWORD Id = TextureMapGet(StageZeroTexture);
+    if (Id && FresnelNeverCount && FresnelIdIn(FresnelNeverIds, FresnelNeverCount, Id)) { FresnelPackageRefused++; return 0; }
+    if (Id && FresnelOnlyCount && FresnelIdIn(FresnelOnlyIds, FresnelOnlyCount, Id)) { FresnelPackageAllowed++; return 1; }
+    if (!FresnelPackageMask) return 1;
+    const unsigned Package = Id ? (unsigned)(Id >> 16) : 64u;
+    FresnelByPackage[Package < 64 ? Package : 64]++;
+    if (Id && Package < 64 && (FresnelPackageMask >> Package & 1)) { FresnelPackageAllowed++; return 1; }
+    FresnelPackageRefused++;
+    return 0;
+}
+
+
+/* 0.6.70d: after the overlay has started, why a draw did not get one (the first few are logged). */
+static void FresnelNoteNotWanted(void) {
+    if (!FresnelOn || !FresnelDraws || FresnelWanted()) return;
+    FresnelNotWanted++;
+}
+
 static HRESULT STDMETHODCALLTYPE WatchedDraw(void *Self, DWORD Type, UINT Start, UINT Count) {
-    if (RiotFlashlightShadowBusy()) return OriginalDraw(Self, Type, Start, Count);
+    if (RiotFlashlightShadowBusy()) { FresnelPassThrough++; return OriginalDraw(Self, Type, Start, Count); }
     BigFlush();
     NoteGlow();
     if (SkipMask && SkipThisDraw(Self)) return S_OK;
@@ -1190,11 +1471,13 @@ static HRESULT STDMETHODCALLTYPE WatchedDraw(void *Self, DWORD Type, UINT Start,
     if (Receives) { OriginalSetPixelShader(Self, NULL); OriginalSetVertexShader(Self, CurrentProjection->Shader); }
     if (Ours == 2) OriginalSetVertexShader(Self, CurrentSpot->Shader);
     if (Directional) { OriginalSetPixelShader(Self, NULL); OriginalSetVertexShader(Self, CurrentDirectional->Shader); }
+    if (FresnelWanted() && FresnelPackageOk()) FresnelDraw(Self, 0, Type, 0, 0, 0, Start, Count, CurrentSpot ? 0 : 1);
+    else FresnelNoteNotWanted();
     return Result;
 }
 
 static HRESULT STDMETHODCALLTYPE WatchedDrawIndexed(void *Self, DWORD Type, INT Base, UINT Min, UINT Vertices, UINT Start, UINT Count) {
-    if (RiotFlashlightShadowBusy()) return OriginalDrawIndexed(Self, Type, Base, Min, Vertices, Start, Count);
+    if (RiotFlashlightShadowBusy()) { FresnelPassThrough++; return OriginalDrawIndexed(Self, Type, Base, Min, Vertices, Start, Count); }
     BigFlush();
     NoteGlow();
     if (SkipMask && SkipThisDraw(Self)) return S_OK;
@@ -1217,6 +1500,8 @@ static HRESULT STDMETHODCALLTYPE WatchedDrawIndexed(void *Self, DWORD Type, INT 
     if (Receives) { OriginalSetPixelShader(Self, NULL); OriginalSetVertexShader(Self, CurrentProjection->Shader); }
     if (Ours == 2) OriginalSetVertexShader(Self, CurrentSpot->Shader);
     if (Directional) { OriginalSetPixelShader(Self, NULL); OriginalSetVertexShader(Self, CurrentDirectional->Shader); }
+    if (FresnelWanted() && FresnelPackageOk()) FresnelDraw(Self, 1, Type, Base, Min, Vertices, Start, Count, CurrentSpot ? 0 : 1);
+    else FresnelNoteNotWanted();
     return Result;
 }
 
@@ -1270,24 +1555,29 @@ static int StartPixelPath(void *Device) {
     if (ConeFar < ConeNear + 0.001f) ConeFar = ConeNear + 0.001f;   /* 0.6.48t: fractions of the flashlight's reach */
     if (ConeMinWidth < 0.05f) ConeMinWidth = 0.05f;
     if (ConeMinWidth > 4.0f) ConeMinWidth = 4.0f;   /* below 1 the cone closes near a wall, above 1 it opens */
-    const int Filter = RiotFlashlightShadowFilterWanted();
-    if (Filter) {
+    int Filter = RiotFlashlightShadowFilterWanted();
+    int Near = RiotFlashlightShadowCascadeWanted() && RiotFlashlightShadowWanted();   /* 0.6.76a: the shaders that also read the near map; filters 1, 2 and 4 only */
+    while (Filter) {
+        const int UseNear = Near && Filter != 3;   /* 0.6.71: 3 is PCSS; a card that refuses it is tried with 2, the 4 x 4 filter; 0.6.75a: 4 is the rotated 16-tap disc, tried with 2 as well */
         IDirect3DPixelShader9 *Filtered = NULL;
-        const DWORD *const Code = (const DWORD *)(Filter == 2 ? RiotShaderSpotLightSoft : RiotShaderSpotLightSmooth);
-        const unsigned Dwords = Filter == 2 ? RiotShaderSpotLightSoftDwords : RiotShaderSpotLightSmoothDwords;
+        const DWORD *const Code = (const DWORD *)(UseNear ? (Filter == 4 ? RiotShaderSpotLightRotNear : Filter == 2 ? RiotShaderSpotLightSoftNear : RiotShaderSpotLightSmoothNear) :
+                                                  Filter == 4 ? RiotShaderSpotLightRot : Filter == 3 ? RiotShaderSpotLightPcss : Filter == 2 ? RiotShaderSpotLightSoft : RiotShaderSpotLightSmooth);
+        const unsigned Dwords = UseNear ? (Filter == 4 ? RiotShaderSpotLightRotNearDwords : Filter == 2 ? RiotShaderSpotLightSoftNearDwords : RiotShaderSpotLightSmoothNearDwords) :
+                                Filter == 4 ? RiotShaderSpotLightRotDwords : Filter == 3 ? RiotShaderSpotLightPcssDwords : Filter == 2 ? RiotShaderSpotLightSoftDwords : RiotShaderSpotLightSmoothDwords;
         Result = IDirect3DDevice9_CreatePixelShader((IDirect3DDevice9 *)Device, Code, &Filtered);
-        Log("[pixellight] [AdvancedVideo] FlashlightShadowFilter=%d: the flashlight pixel shader with the %s shadow (ps_2_x, %u dwords): CreatePixelShader answered 0x%08lX%s",
-            Filter, Filter == 2 ? "soft, 4 x 4 texels" : "smooth, 2 x 2 texels", Dwords, (unsigned long)Result, SUCCEEDED(Result) && Filtered ? " (taken)" : " (REFUSED: the plain shadow stays)");
-        if (SUCCEEDED(Result) && Filtered) { IDirect3DPixelShader9_Release(Shader); Shader = Filtered; RiotFlashlightShadowFilterUsed(Filter); SpotBaseCode = Code; SpotBaseDwords = Dwords; }
-        else {
-            D3DCAPS9 Caps;
-            if (SUCCEEDED(IDirect3DDevice9_GetDeviceCaps((IDirect3DDevice9 *)Device, &Caps)))
-                Log("[pixellight] the device's pixel shader version %lu.%lu; ps_2_x limits: caps 0x%lX, %ld temporaries, %ld instruction slots, flow control %ld static / %ld dynamic",
-                    (unsigned long)D3DSHADER_VERSION_MAJOR(Caps.PixelShaderVersion), (unsigned long)D3DSHADER_VERSION_MINOR(Caps.PixelShaderVersion),
-                    (unsigned long)Caps.PS20Caps.Caps, (long)Caps.PS20Caps.NumTemps, (long)Caps.PS20Caps.NumInstructionSlots,
-                    (long)Caps.PS20Caps.StaticFlowControlDepth, (long)Caps.PS20Caps.DynamicFlowControlDepth);
-            FindRefusedInstruction(Device, Code);
-        }
+        Log("[pixellight] [AdvancedVideo] FlashlightShadowFilter=%d: the flashlight pixel shader%s with the %s shadow (ps_2_x, %u dwords): CreatePixelShader answered 0x%08lX%s",
+            Filter, UseNear ? " (with the near map)" : "", Filter == 4 ? "rotated disc (16 taps, turned per pixel)" : Filter == 3 ? "PCSS (soft, contact-hardening)" : Filter == 2 ? "soft, 4 x 4 texels" : "smooth, 2 x 2 texels", Dwords, (unsigned long)Result, SUCCEEDED(Result) && Filtered ? " (taken)" : Filter >= 3 ? " (REFUSED: the 4 x 4 shadow is tried)" : " (REFUSED: the plain shadow stays)");
+        if (SUCCEEDED(Result) && Filtered) { IDirect3DPixelShader9_Release(Shader); Shader = Filtered; RiotFlashlightShadowFilterUsed(Filter); SpotBaseCode = Code; SpotBaseDwords = Dwords; RiotFlashlightShadowCascadeUsed(0, UseNear); break; }
+        D3DCAPS9 Caps;
+        if (SUCCEEDED(IDirect3DDevice9_GetDeviceCaps((IDirect3DDevice9 *)Device, &Caps)))
+            Log("[pixellight] the device's pixel shader version %lu.%lu; ps_2_x limits: caps 0x%lX, %ld temporaries, %ld instruction slots, flow control %ld static / %ld dynamic",
+                (unsigned long)D3DSHADER_VERSION_MAJOR(Caps.PixelShaderVersion), (unsigned long)D3DSHADER_VERSION_MINOR(Caps.PixelShaderVersion),
+                (unsigned long)Caps.PS20Caps.Caps, (long)Caps.PS20Caps.NumTemps, (long)Caps.PS20Caps.NumInstructionSlots,
+                (long)Caps.PS20Caps.StaticFlowControlDepth, (long)Caps.PS20Caps.DynamicFlowControlDepth);
+        FindRefusedInstruction(Device, Code);
+        if (UseNear) { Near = 0; Log("[pixellight] the shader with the near map was refused: the cascade is off, the full map alone is read"); continue; }   /* 0.6.76a: the same filter without it */
+        if (Filter >= 3) { Filter = 2; continue; }
+        break;
     }
     if (ConeWall) {   /* 0.6.48q */
         const unsigned Made = MakeCone(SpotBaseCode, SpotBaseDwords);
@@ -1303,17 +1593,36 @@ static int StartPixelPath(void *Device) {
     if (MaskReceive && MaskView) Log("[pixellight] [Debug] MaskShadowView=%d: the mask of the cone is %s", MaskView, MaskView == 1 ? "replaced by the shadow alone (the world is lit where the flashlight reaches, whatever the cone)" : "replaced by the shadow upside down (only what is in shadow is lit)");
     if (MaskReceive && RiotFlashlightShadowWanted()) {   /* 0.6.51k: the cone's mask (the world) reads the depth map; the filtered one where the flashlight's own shader is filtered */
         const int Soft = Filter && SpotBaseCode != RiotShaderSpotLight;
+        const int Rot = Soft && Filter == 4;   /* 0.6.75a: the rotated disc, as the flashlight's own shader has it */
+        const int Pcss = Soft && Filter == 3;   /* 0.6.71: the mask searches for blockers too, so it agrees with the flashlight's own pixels */
         const int Wide = Soft && Filter == 2;   /* 0.6.51z: the 4 x 4 block, as the flashlight's own shader has it */
-        const DWORD *const Code = (const DWORD *)(Wide ? RiotShaderMaskShadowSoft4 : Soft ? RiotShaderMaskShadowSoft : RiotShaderMaskShadow);
-        const unsigned Dwords = Wide ? RiotShaderMaskShadowSoft4Dwords : Soft ? RiotShaderMaskShadowSoftDwords : RiotShaderMaskShadowDwords;
-        HRESULT Answer = IDirect3DDevice9_CreatePixelShader((IDirect3DDevice9 *)Device, Code, &MaskPixel);
-        if (FAILED(Answer) && Wide) {   /* a card that refuses the wide block keeps the 2 x 2 one */
-            Log("[pixellight] the mask's 4 x 4 shadow (%u dwords) was refused (0x%08lX): the 2 x 2 one is used", Dwords, (unsigned long)Answer);
+        const DWORD *const Code = (const DWORD *)(Rot ? RiotShaderMaskShadowRot : Pcss ? RiotShaderMaskShadowPcss : Wide ? RiotShaderMaskShadowSoft4 : Soft ? RiotShaderMaskShadowSoft : RiotShaderMaskShadow);
+        const unsigned Dwords = Rot ? RiotShaderMaskShadowRotDwords : Pcss ? RiotShaderMaskShadowPcssDwords : Wide ? RiotShaderMaskShadowSoft4Dwords : Soft ? RiotShaderMaskShadowSoftDwords : RiotShaderMaskShadowDwords;
+        int MaskLevel = Rot ? 4 : Pcss ? 3 : Wide ? 2 : Soft ? 1 : 0;
+        const int MaskNear = Near && (Rot || Wide || (Soft && !Pcss));   /* 0.6.76a */
+        HRESULT Answer = (HRESULT)0x80004005;
+        if (MaskNear) {
+            const DWORD *const NearCode = (const DWORD *)(Rot ? RiotShaderMaskShadowRotNear : Wide ? RiotShaderMaskShadowSoft4Near : RiotShaderMaskShadowSoftNear);
+            Answer = IDirect3DDevice9_CreatePixelShader((IDirect3DDevice9 *)Device, NearCode, &MaskPixel);
+            Log("[pixellight] the mask of the flashlight's cone with the near map (%u dwords): CreatePixelShader answered 0x%08lX%s", Rot ? RiotShaderMaskShadowRotNearDwords : Wide ? RiotShaderMaskShadowSoft4NearDwords : RiotShaderMaskShadowSoftNearDwords, (unsigned long)Answer, SUCCEEDED(Answer) && MaskPixel ? " (taken)" : " (REFUSED: the mask reads the full map alone)");
+            if (SUCCEEDED(Answer) && MaskPixel) RiotFlashlightShadowCascadeUsed(1, 1);
+            else MaskPixel = NULL;
+        }
+        if (!MaskPixel) Answer = IDirect3DDevice9_CreatePixelShader((IDirect3DDevice9 *)Device, Code, &MaskPixel);
+        if (FAILED(Answer) && (Pcss || Rot)) {   /* a card that refuses the PCSS (or rotated) mask keeps the 4 x 4 one (the constants follow MaskLevel, see RiotFlashlightShadowMaskFilterUsed) */
+            Log("[pixellight] the mask's PCSS or rotated shadow (%u dwords) was refused (0x%08lX): the 4 x 4 one is used", Dwords, (unsigned long)Answer);
+            Answer = IDirect3DDevice9_CreatePixelShader((IDirect3DDevice9 *)Device, (const DWORD *)RiotShaderMaskShadowSoft4, &MaskPixel);
+            MaskLevel = 2;
+        }
+        if (FAILED(Answer) && MaskLevel == 2) {   /* a card that refuses the wide block keeps the 2 x 2 one */
+            Log("[pixellight] the mask's 4 x 4 shadow was refused (0x%08lX): the 2 x 2 one is used", (unsigned long)Answer);
             Answer = IDirect3DDevice9_CreatePixelShader((IDirect3DDevice9 *)Device, (const DWORD *)RiotShaderMaskShadowSoft, &MaskPixel);
+            MaskLevel = 1;
             Log("[pixellight] [AdvancedVideo] FlashlightWorldShadow=1: the mask of the flashlight's cone reads the shadow (2 x 2 texels, ps_2_x, %u dwords): CreatePixelShader answered 0x%08lX%s", RiotShaderMaskShadowSoftDwords, (unsigned long)Answer, SUCCEEDED(Answer) && MaskPixel ? " (taken)" : " (REFUSED: the mask stays the game's)");
         } else
-        Log("[pixellight] [AdvancedVideo] FlashlightWorldShadow=1: the mask of the flashlight's cone reads the shadow (%s, %u dwords): CreatePixelShader answered 0x%08lX%s", Wide ? "4 x 4 texels, ps_2_x" : Soft ? "2 x 2 texels, ps_2_x" : "one read, ps_2_0",
+        Log("[pixellight] [AdvancedVideo] FlashlightWorldShadow=1: the mask of the flashlight's cone reads the shadow (%s, %u dwords): CreatePixelShader answered 0x%08lX%s", MaskLevel == 4 ? "rotated disc, ps_2_x" : MaskLevel == 3 ? "PCSS, ps_2_x" : MaskLevel == 2 ? "4 x 4 texels, ps_2_x" : MaskLevel == 1 ? "2 x 2 texels, ps_2_x" : "one read, ps_2_0",
             Dwords, (unsigned long)Answer, SUCCEEDED(Answer) && MaskPixel ? " (taken)" : " (REFUSED: the mask stays the game's)");
+        if (SUCCEEDED(Answer)) RiotFlashlightShadowMaskFilterUsed(MaskLevel);
         if (FAILED(Answer)) MaskPixel = NULL;
     }
     OurPixel = Shader;
@@ -1327,6 +1636,12 @@ static int StartPixelPath(void *Device) {
                    HookSlot(Vtable, SlotDrawPrimitive, (void *)WatchedDraw, (void **)&OriginalDraw) &&
                    HookSlot(Vtable, SlotDrawIndexedPrimitive, (void *)WatchedDrawIndexed, (void **)&OriginalDrawIndexed);
     Log("[pixellight] the pixel path watches constants, shaders, stages, textures and draws: %s", Ok ? "ok" : "FAILED");
+    if (Ok && (FresnelPackageMask || FresnelOnlyCount || FresnelNeverCount)) {   /* 0.6.70l */
+        const int Reads = RiotTextureWatchReads();
+        const int Created = HookSlot(Vtable, SlotCreateTexture, (void *)WatchedCreateTexture, (void **)&OriginalCreateTexture);
+        Log("[fresnel] [AdvancedVideo] sFresnelPackages=%s: the game's texture reader watched: %s, CreateTexture watched: %s", FresnelPackageText, Reads ? "ok" : "FAILED", Created ? "ok" : "FAILED");
+        if (!Reads || !Created) FresnelPackageMask = 0;
+    }
     StageDefaults();
     return Ok;
 }
@@ -1447,6 +1762,15 @@ static HRESULT STDMETHODCALLTYPE WatchedCreateVertex(void *Self, const DWORD *Co
 }
 
 static void BeforePresent(void *Device) {
+    if (FresnelOn && (FresnelPackageMask || FresnelOnlyCount || FresnelNeverCount) && Frames % 600 == 0 && FresnelPackageLines < 4) {   /* 0.6.70l */
+        char Text[400]; size_t Used = 0;
+        Text[0] = 0;
+        for (unsigned Package = 0; Package <= 64 && Used + 24 < sizeof Text; Package++) if (FresnelByPackage[Package])
+            Used += (size_t)snprintf(Text + Used, sizeof Text - Used, " %s%u:%u", Package == 64 ? "none" : "", Package == 64 ? 0u : Package, FresnelByPackage[Package]);
+        FresnelPackageLines++;
+        Log("[fresnel] frame %u, stage-0 textures of the lit draws by package (package:draws):%s; rim given to %u, refused %u; textures made inside the reader %ld, outside %ld",
+            Frames, Text, FresnelPackageAllowed, FresnelPackageRefused, (long)TexturesInReader, (long)TexturesOutside);
+    }
     if (ShadowProbe && ProbeTotal && Frames % 300 == 5) {
         Log("[shadowprobe] frame %u: %u flashlight draws with the pixel shader, %u with the light at the same object-space position as the first, %u elsewhere; the light lands at the same place on the screen in %u",
             Frames, ProbeTotal, ProbeSame, ProbeDifferent, ProbeClipSame);
@@ -1480,12 +1804,14 @@ static void BeforePresent(void *Device) {
             LightDebug == 1 ? "; [Debug] LightDebug=1: the lights are black (only the vertex colour)" : LightDebug == 2 ? "; [Debug] LightDebug=2: the vertex colour is dropped (only the lights)" : "");
     }
     LogFallbackKinds();
+    if (FresnelOn) Log("[fresnel]   %u overlay draws so far (%u on draws with a spot block, %u on draws with only directional lights), %u skipped for want of a camera in the matrix; %u of them on blended draws (rim scaled by the texture's alpha), %u on alpha-tested draws (pixels dropped like the game's test); left without the rim: %u with no normal, %u with a normal that is not a float3, %u with no float2 texture coordinate%s", FresnelDraws, FresnelByKind[0], FresnelByKind[1], FresnelNoCamera, FresnelBlendedDraws, FresnelTestedDraws, FresnelNoNormal, FresnelOddNormal, FresnelNoTexcoord, FresnelGaveUp ? "; given up" : "");
     Log("[pixellight]   first register of the spot block: c8 %u, c10 %u, c12 %u, c14 %u, others %u", SlotCount[8], SlotCount[10], SlotCount[12], SlotCount[14],
         WithBlock - SlotCount[8] - SlotCount[10] - SlotCount[12] - SlotCount[14]);
 }
 
 static void BeforeReset(void *Device) {
     (void)Device;
+    if (FresnelSaved) { IDirect3DStateBlock9_Release(FresnelSaved); FresnelSaved = NULL; }
     RiotFlashlightShadowRelease();   /* the depth map lives in the default pool */
 }
 static void AfterReset(void *Device, long Result) {
@@ -1530,6 +1856,33 @@ void RiotPixelLightApply(void) {
         RiotLiveRegister("Flashlight", "Radius (x the game's)", "AdvancedVideo", "fFlashlightRadius", &BrightnessScale, 0.0f, 8.0f, 1.0f);
         if (ReachScale != 1.0f || BrightnessScale != 1.0f) Log("[pixellight] flashlight: length x%.2f, radius x%.2f ([AdvancedVideo] FlashlightLength, FlashlightRadius)", (double)ReachScale, (double)BrightnessScale);
     }
+    FresnelOn = DirectionalMode ? IniInt("AdvancedVideo", "Fresnel", 0) : 0;   /* 0.6.70m: out of [Debug], the values that were found good are the defaults */
+    IniText("AdvancedVideo", "FresnelPackages", "10", FresnelPackageText, sizeof FresnelPackageText);
+    FresnelPackageMask = DirectionalMode ? ParsePackages(FresnelPackageText) : 0;
+    { char Only[256] = "", Never[256] = ""; IniText("AdvancedVideo", "FresnelTextures", "", Only, sizeof Only); IniText("AdvancedVideo", "FresnelExcludeTextures", "", Never, sizeof Never);
+      FresnelOnlyCount = DirectionalMode ? FresnelParseIds(Only, FresnelOnlyIds) : 0; FresnelNeverCount = DirectionalMode ? FresnelParseIds(Never, FresnelNeverIds) : 0;
+      if (FresnelOn && (FresnelOnlyCount || FresnelNeverCount)) Log("[fresnel] [AdvancedVideo] sFresnelTextures: %u texture(s) get the rim whatever their package (%s); sFresnelExcludeTextures: %u texture(s) never get it (%s)", FresnelOnlyCount, Only, FresnelNeverCount, Never); }
+    FresnelPower = IniFloat("AdvancedVideo", "FresnelPower", 16.0f);
+    FresnelStrength = IniFloat("AdvancedVideo", "FresnelStrength", 0.213f);
+    FresnelLight = IniFloat("AdvancedVideo", "FresnelLight", 1.0f);
+    if (!(FresnelLight >= 0.0f)) FresnelLight = 0.0f;
+    if (FresnelLight > 1.0f) FresnelLight = 1.0f;
+    FresnelLightGain = IniFloat("AdvancedVideo", "FresnelLightGain", 4.0f);
+    if (!(FresnelLightGain >= 0.0f)) FresnelLightGain = 0.0f;
+    if (!(FresnelPower >= 0.5f)) FresnelPower = 0.5f;
+    if (FresnelPower > 16.0f) FresnelPower = 16.0f;
+    if (!(FresnelStrength >= 0.0f)) FresnelStrength = 0.0f;
+    if (FresnelStrength > 8.0f) FresnelStrength = 8.0f;
+    if (DirectionalMode) {   /* live, so the rim can be turned on and tuned in the window (the shaders are made at the first overlay draw) */
+        RiotLiveRegisterSwitch("Fresnel", "Fresnel on characters", "AdvancedVideo", "iFresnel", &FresnelOn, 0);
+        RiotLiveRegister("Fresnel", "Power (higher = thinner rim)", "AdvancedVideo", "fFresnelPower", &FresnelPower, 0.5f, 16.0f, 16.0f);
+        RiotLiveRegister("Fresnel", "Strength", "AdvancedVideo", "fFresnelStrength", &FresnelStrength, 0.0f, 8.0f, 0.213f);
+        RiotLiveRegister("Fresnel", "Light (0 = added, 1 = shows the light)", "AdvancedVideo", "fFresnelLight", &FresnelLight, 0.0f, 1.0f, 1.0f);
+        RiotLiveRegister("Fresnel", "Light gain (the lit rim is dimmer)", "AdvancedVideo", "fFresnelLightGain", &FresnelLightGain, 0.0f, 16.0f, 4.0f);
+        RiotLiveRegister("Fresnel", "Test: first overlay draw of each frame (0 = from the start)", "Debug", "fFresnelFirstDraw", &FresnelFirstDraw, 0.0f, 400.0f, 0.0f);
+        RiotLiveRegister("Fresnel", "Test: last overlay draw of each frame (0 = to the end)", "Debug", "fFresnelLastDraw", &FresnelLastDraw, 0.0f, 400.0f, 0.0f);
+    }
+    if (FresnelOn) Log("[fresnel] [AdvancedVideo] iFresnel=1: the draws whose stage-0 texture is from package(s) %s get a rim of sin^2 of the angle between the normal and the view, to the power %g, times %g, in the texture's own colour", FresnelPackageText, (double)FresnelPower, (double)FresnelStrength);
     ShadowProbe = IniInt("Debug", "ShadowProbe", 0);
     DrawSurvey = IniInt("Debug", "DrawSurvey", 0);
     TraceVertices = IniInt("Debug", "TraceVertices", 0);

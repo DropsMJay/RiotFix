@@ -40,4 +40,5 @@ void RiotShadowTraceEnd(void *Device);
 /* [Debug] ShadowDumpKey: called just before the soft-shadow blur, to write the texture as the game left it. */
 void RiotShadowTraceBeforeBlur(void *Device);
 
+
 #endif

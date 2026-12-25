@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include "RiotLive.h"
 
-enum { MostItems = 32 };
+enum { MostItems = 64 };
 static RiotLiveItem Items[MostItems];
 static int ItemCount;
 
@@ -18,15 +18,30 @@ static float Clamp(float Value, const RiotLiveItem *Item) {
     return Value > Item->Max ? Item->Max : Value;
 }
 
+/* 0.6.70r: the items are kept in alphabetical order, by group and then by name (letters in either case), wherever a module registers them,
+ * so every group of the window lists its sliders the same way. The place is made by moving the larger ones up. Nothing holds an item between
+ * registrations, and the window reads them by index. */
+static RiotLiveItem *MakeRoom(const char *Group, const char *Name) {
+    int At = ItemCount;
+    while (At > 0) {
+        const int Order = _stricmp(Items[At - 1].Group, Group);
+        if (Order < 0 || (Order == 0 && _stricmp(Items[At - 1].Name, Name) <= 0)) break;
+        At--;
+    }
+    for (int Index = ItemCount; Index > At; Index--) Items[Index] = Items[Index - 1];
+    ItemCount++;
+    return &Items[At];
+}
+
 void RiotLiveRegister(const char *Group, const char *Name, const char *Section, const char *Key, float *Value, float Min, float Max, float Default) {
     if (ItemCount >= MostItems || !Value) return;
-    RiotLiveItem *Item = &Items[ItemCount++];
+    RiotLiveItem *Item = MakeRoom(Group, Name);
     *Item = (RiotLiveItem){ Group, Name, Section, Key, Value, Min, Max, Default, *Value, NULL };
 }
 
 void RiotLiveRegisterSwitch(const char *Group, const char *Name, const char *Section, const char *Key, int *Value, int Default) {
     if (ItemCount >= MostItems || !Value) return;
-    RiotLiveItem *Item = &Items[ItemCount++];
+    RiotLiveItem *Item = MakeRoom(Group, Name);
     *Item = (RiotLiveItem){ Group, Name, Section, Key, NULL, 0.0f, 1.0f, (float)Default, (float)(*Value != 0), Value };
 }
 

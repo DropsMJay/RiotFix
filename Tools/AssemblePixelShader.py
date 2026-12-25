@@ -81,6 +81,8 @@ def Assemble(Source):
             Floats = [float(V) for V in Operands[1:]]
             Code += [0x05000051, DestinationToken(Operands[0], False)] + [struct.unpack('<I', struct.pack('<f', V))[0] for V in Floats]
             continue
+        if len({re.sub(r'\..*', '', O.lstrip('-')) for O in Operands[1:] if re.match(r'-?c\d', O)}) > 1:
+            print('WARNING: two different constant registers in one instruction, which this device refuses (0.6.46b): %s' % Line, file=sys.stderr)
         Saturate = Name.endswith('_sat')
         Name = Name.removesuffix('_sat')
         if Name not in OPCODES: raise SystemExit('unknown instruction: %s' % Line)

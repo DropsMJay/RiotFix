@@ -42,7 +42,7 @@ static int KeyLength(const char *Text, int Length) {
     return Index < Length && Text[Index] == '=' ? Index : 0;
 }
 
-/* ";iWidenCulling=1": a setting that is switched off by a semicolon. It is not shown, and the comment above it
+/* ";iWaterDumpKey=121": a setting that is switched off by a semicolon. It is not shown, and the comment above it
  * is its own, not the next setting's. */
 static int IsDisabledSetting(const IniLine *Line) {
     if (Line->Length > 1 && Line->Text[0] == ';' && KeyLength(Line->Text + 1, Line->Length - 1) > 0) return 1;

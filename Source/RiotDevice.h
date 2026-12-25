@@ -27,4 +27,10 @@ typedef struct {
  * 0 when they could not be, which is written to the log. Call it before the game creates its device. */
 int RiotDeviceWatch(const RiotDeviceHooks *Hooks);
 
+/* 0.6.70i: a line of text about the device's table and the Present calls seen (for the log). */
+void RiotDeviceDescribe(void *Device, char *Out, unsigned Size);
+
+/* 0.6.70j: puts the table the hooks were written into back as the device's table, if something (a state block) changed it. Returns 1 when it had to. */
+int RiotDeviceRepairTable(void *Device, const char *Where);
+
 #endif

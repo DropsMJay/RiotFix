@@ -42,8 +42,12 @@ enum { ChunkCount = 7, DescriptorBytes = 0x24, FirstType = 8, FirstReader = 0x20
        StreamVtable = 0, StreamBase = 0x10, StreamPosition = 0x14, StreamLimit = 0x1C, ModelId = 0x04,
        LargestChunk = 32 * 1024 * 1024, MostLogged = 6000, MostDumped = 4000, MostSeen = 8192 };
 
+/* First game: the three model classes' slot +0x18 (read in Ghidra), all holding one registration function, and the class of the stream the texture
+ * reader gets (measured). Second game: the slots are not known, so the registration function is found by its first instructions (0.6.77c: found at
+ * 0x489700, 7 chunk types checked and hooked) and the stream class is 0x5EBF38 (0.6.77c log: the texture reader's stream and the model readers' are the
+ * same class, and 372 of 372 vertex chunks are 2 + 16 bytes per vertex, as in the first game). */
 static const DWORD VtableSlots[3] = { 0x5917E8, 0x5919E8, 0x591C50 };
-static const DWORD TextureStreamVtable = 0x590FC0;   /* the class of the stream the texture reader gets */
+static DWORD StreamClass;   /* the class of the stream the texture reader gets; 0 = not verified for this game */
 static const unsigned short ChunkTypes[ChunkCount] = { 0x200, 0x203, 0x204, 0x214, 0x207, 0x208, 0x211 };
 
 typedef int (ThisCall *ReaderType)(void *Model, void *Stream);
@@ -225,13 +229,14 @@ static int Read(int Index, void *Model, void *Stream) {
     if (!IsBadReadPtr(M, 8)) memcpy(&Id, M + ModelId, 4);
     if (!IsBadReadPtr(S, StreamLimit + 4)) {
         memcpy(&Vtable, S + StreamVtable, 4);
-        if (Vtable == TextureStreamVtable) {
+        if (!StreamClass || Vtable == StreamClass) {
             memcpy(&Base, S + StreamBase, 4); memcpy(&Position, S + StreamPosition, 4); memcpy(&Limit, S + StreamLimit, 4);
         }
     }
     static int VtableLogged;
     if (!VtableLogged) { VtableLogged = 1; Log("Models: the first stream a model reader gets has the vtable 0x%08lX (%s)", (unsigned long)Vtable,
-                                               Vtable == TextureStreamVtable ? "the texture reader's stream class" : "NOT the texture reader's stream class, so its fields are not read"); }
+                                               !StreamClass ? "not verified for this game: its fields are read for the log only, no file is given" :
+                                               Vtable == StreamClass ? "the texture reader's stream class" : "NOT the texture reader's stream class, so its fields are not read"); }
     const int Readable = Base && Position <= Limit && Limit - Position <= LargestChunk && Limit > Position && !IsBadReadPtr(Base + Position, Limit - Position);
     if (LogLoads && Number <= MostLogged) {
         char Head[3 * 16 + 1] = "";
@@ -242,7 +247,7 @@ static int Read(int Index, void *Model, void *Stream) {
     } else if (LogLoads && Number == MostLogged + 1) Log("Models: log limit of %d chunks reached, the rest are not written", MostLogged);
     if (DumpChunks && Readable) Dump(Id, ChunkTypes[Index], Base + Position, Limit - Position);
     /* Only a window that holds something is given a file: the empty calls are not the chunk's real read. */
-    const LooseChunk *Entry = (LooseCount && Readable) ? Replacement(Id, ChunkTypes[Index], Limit - Position) : NULL;
+    const LooseChunk *Entry = (LooseCount && Readable && StreamClass) ? Replacement(Id, ChunkTypes[Index], Limit - Position) : NULL;
     if (!Entry) return OriginalReaders[Index](Model, Stream);
     /* The stream is the loader's own again once the reader returns, so its window is put back as it was. */
     unsigned char Saved[12];
@@ -260,9 +265,37 @@ ReaderHook(0) ReaderHook(1) ReaderHook(2) ReaderHook(3) ReaderHook(4) ReaderHook
 static const void *const Hooks[ChunkCount] = { (void *)ReaderHook0, (void *)ReaderHook1, (void *)ReaderHook2, (void *)ReaderHook3, (void *)ReaderHook4,
                                                (void *)ReaderHook5, (void *)ReaderHook6 };
 
+/* The registration function of a game whose vtable slots are not known: the one place in the code that starts with
+ * mov eax,[esp+4]; mov [eax+8],0x200. 0 when there is not exactly one. The caller then checks every instruction after it. */
+static DWORD FindRegistration(void) {
+    const unsigned char Signature[] = { 0x8B, 0x44, 0x24, 0x04, 0xC7, 0x40, FirstType, 0x00, 0x02, 0x00, 0x00 };
+    const unsigned char *Image = (const unsigned char *)GetModuleHandleA(NULL);
+    const IMAGE_DOS_HEADER *Dos = (const IMAGE_DOS_HEADER *)Image;
+    if (!Image || Dos->e_magic != IMAGE_DOS_SIGNATURE) return 0;
+    const IMAGE_NT_HEADERS *Nt = (const IMAGE_NT_HEADERS *)(Image + Dos->e_lfanew);
+    if (Nt->Signature != IMAGE_NT_SIGNATURE) return 0;
+    const IMAGE_SECTION_HEADER *Section = IMAGE_FIRST_SECTION(Nt);
+    DWORD Found = 0; int Hits = 0;
+    for (WORD S = 0; S < Nt->FileHeader.NumberOfSections; S++) {
+        if (!(Section[S].Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
+        const unsigned char *Start = Image + Section[S].VirtualAddress;
+        const DWORD Size = Section[S].Misc.VirtualSize;
+        if (Size < sizeof Signature || IsBadReadPtr(Start, Size)) continue;
+        for (DWORD At = 0; At + sizeof Signature <= Size; At++)
+            if (Start[At] == Signature[0] && memcmp(Start + At, Signature, sizeof Signature) == 0) { Found = (DWORD)(size_t)(Start + At); Hits++; }
+    }
+    if (Hits != 1) { Log("Models: FAILED (%d place(s) start like the registration function, one was expected)", Hits); return 0; }
+    return Found;
+}
+
 static int InstallHooks(void) {
     DWORD Function = 0;
-    for (int I = 0; I < 3; I++) {
+    if (CurrentGame == GameTTB) {
+        Function = FindRegistration();
+        if (!Function) return 0;
+        Log("Models: the registration function found by its first instructions: 0x%lX", (unsigned long)Function);
+    }
+    else for (int I = 0; I < 3; I++) {
         DWORD Slot;
         if (IsBadReadPtr((const void *)(size_t)VtableSlots[I], 4)) { Log("Models: FAILED (the vtable slot at 0x%lX cannot be read)", (unsigned long)VtableSlots[I]); return 0; }
         memcpy(&Slot, (const void *)(size_t)VtableSlots[I], 4);
@@ -306,7 +339,8 @@ void RiotModelApply(void) {
     LogLoads = IniInt("Modding", "LogLoadedFiles", 0);
     DumpChunks = IniInt("Debug", "DumpChunks", 0);
     LooseFiles = IniInt("Modding", "ModLoader", 1);
-    if (CurrentGame != GamePIH) { if (LogLoads || DumpChunks) Log("Models: not measured for this game yet"); return; }
+    if (CurrentGame != GamePIH && CurrentGame != GameTTB) { if (LogLoads || DumpChunks) Log("Models: not measured for this game yet"); return; }
+    StreamClass = CurrentGame == GamePIH ? 0x590FC0 : 0x5EBF38;   /* the second game's: the class of the texture reader's stream, and the one the model readers got in the 0.6.77c log */
     InitializeCriticalSection(&Lock);
     if (LooseFiles) {
         char Root[MAX_PATH]; GetModuleFileNameA(NULL, Root, MAX_PATH);
@@ -316,5 +350,6 @@ void RiotModelApply(void) {
     }
     if (!LogLoads && !DumpChunks && !LooseCount) { Log("Models: nothing asked for ([Modding] LogLoadedFiles, DumpChunks, or files in mods)"); return; }
     if (!InstallHooks()) { LogLoads = DumpChunks = 0; LooseCount = 0; return; }
+    if (LooseCount && !StreamClass) Log("Models: the files in mods are not used yet in this game: the class of the stream its model readers get is not verified (the log line about the first stream a model reader gets says what it is)");
     if (DumpChunks) Log("Models: [Debug] DumpChunks=1: the bytes each model reader is given are written to RiotFix.Models\\<package>_<resource>.<chunk>.bin next to the log (first %d)", MostDumped);
 }

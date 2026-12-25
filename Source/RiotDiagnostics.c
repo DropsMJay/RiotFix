@@ -146,6 +146,42 @@ static void LogException(PEXCEPTION_POINTERS Pointers, const char *Kind) {
             }
         }
     }
+    /* 0.6.70ab: Ties That Bind crash at SufferingTTB.exe+0x95175 (FUN_00494fa0, the loop over a model's batches): mov eax,[ebx+0xC] with EBX = the pointer at +8 of
+       record [batch+4] of a table of 12-byte records. The table object is at [esp+0x10] (its array at +4), the batch is the one ESI points to, and the instance pool
+       FUN_004cf800 takes from is DAT_0074facc (the array) and DAT_0074fad4 (its count). All of it is logged so the next crash shows whether one record or all are empty. */
+    {
+        BYTE *Base = (BYTE *)GetModuleHandleA(NULL);
+        if ((DWORD)Context->Eip == (DWORD)(Base + 0x95175) && ReadableBytes(Context->Esp + 0x10, 4)) {
+            DWORD Table = *(DWORD *)(Context->Esp + 0x10);
+            Log("  batch loop: table [esp+0x10] = %08lx, the batch ESI = %08lx (its +4, the record index, is %08lx)", Table, Context->Esi,
+                ReadableBytes(Context->Esi, 8) ? ((DWORD *)Context->Esi)[1] : 0xFFFFFFFFul);
+            if (ReadableBytes(Table, 0x40)) {
+                LogObject("the table at [esp+0x10]", Table, 0x40);
+                DWORD Array = ((DWORD *)Table)[1];
+                if (ReadableBytes(Array, 12 * 8)) {
+                    for (DWORD Record = 0; Record < 8; Record++)
+                        Log("    record %lu: %08lx %08lx %08lx (+8 is the pointer read)", Record, ((DWORD *)Array)[Record * 3], ((DWORD *)Array)[Record * 3 + 1], ((DWORD *)Array)[Record * 3 + 2]);
+                } else Log("    the table's array (%08lx) is not readable", Array);
+            }
+            if (ReadableBytes(0x74fad4, 4) && ReadableBytes(0x74facc, 4)) Log("  instance pool: DAT_0074fad4 (free count) = %ld, DAT_0074facc (array) = %08lx", *(long *)0x74fad4, *(DWORD *)0x74facc);
+            /* 0.6.70ac: FUN_00494fa0 takes the table from [model + 0xC4]. A stack word whose +0xC4 holds that table is (very likely) the model itself: its class and first
+               0x100 bytes are logged (up to 3 of them) so the model can be told apart (its state is the byte at +0xE, the flags at +0xC and +0x10). */
+            {
+                DWORD Seen[3]; int Found = 0;
+                for (int Index = 0; Index < 512 && Found < 3; Index++) {
+                    if (!ReadableBytes(Context->Esp + (DWORD)Index * 4, 4)) break;
+                    DWORD Candidate = *(DWORD *)(Context->Esp + (DWORD)Index * 4);
+                    if (Candidate < 0x10000 || !Table || !ReadableBytes(Candidate, 0x100) || ((DWORD *)Candidate)[0xC4 / 4] != Table) continue;
+                    int Repeat = 0; for (int Earlier = 0; Earlier < Found; Earlier++) if (Seen[Earlier] == Candidate) Repeat = 1;
+                    if (Repeat) continue;
+                    Seen[Found++] = Candidate;
+                    Log("  the model (a stack word at [esp+%03x] whose +0xC4 is the table): %08lx", (unsigned)Index * 4, Candidate);
+                    LogObject("the model", Candidate, 0x100);
+                }
+                if (!Found) Log("  no stack word within 2 KB points to a model whose +0xC4 is the table");
+            }
+        }
+    }
     Log("  stack (likely return addresses):");
     DWORD *Stack = (DWORD *)Context->Esp; int Shown = 0;
     for (int Index = 0; Index < 256 && Shown < 16; Index++) {

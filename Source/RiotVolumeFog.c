@@ -182,8 +182,12 @@ static HRESULT STDMETHODCALLTYPE WatchedConstants(void *Self, UINT Start, const 
 
 /* 0.6.56k: the colour of the game's fog is what the world's own draws are made with: opaque (no blending) draws with the fog on, by triangles. The additive draws set black
    (so that fog does not brighten them) and blended ones set other greys; counting every set of the colour, as 0.6.56j did, took 808080 in a place the game's own world is black. */
+static unsigned SeenDraws, SeenNoFog, SeenBlended, SeenReplay;   /* 0.6.70ah: of this frame's draws, how many had no fog, were blended, were our own replay: why a frame can have no fogged triangle */
 static void NoteDraw(UINT Primitives) {
-    if (!FogOn || BlendOn || RiotFlashlightShadowBusy()) return;
+    SeenDraws++;
+    if (!FogOn) { SeenNoFog++; return; }
+    if (BlendOn) { SeenBlended++; return; }
+    if (RiotFlashlightShadowBusy()) { SeenReplay++; return; }
     const DWORD Colour = CurrentFog & 0xFFFFFF;
     unsigned I = 0;
     while (I < 8 && ColourCount[I] && ColourSeen[I] != Colour) I++;
@@ -376,7 +380,19 @@ static void Pass(void *DevicePointer) {
     {   /* the colour of most of the frame's opaque fogged triangles so far; none: black */
         unsigned Best = 0, Total = 0;
         for (unsigned I = 0; I < 8; I++) { Total += ColourCount[I]; if (ColourCount[I] > ColourCount[Best]) Best = I; }
-        const DWORD Chosen = ColourCount[Best] ? ColourSeen[Best] : 0;
+        DWORD Chosen = ColourCount[Best] ? ColourSeen[Best] : 0;
+        /* 0.6.70ah: a frame with no opaque fogged triangle at all (the 0.6.70ag log: the yard of The Suffering with the flashlight off, the colour went from 1D1E21 to black within one frame of
+         * the key and back with it, and the fog turned from a grey-green haze into a darkening) says nothing about the colour of the level's fog: it keeps the last colour a frame with triangles had. */
+        static DWORD Held; static int HaveHeld; static unsigned HeldFrames, HeldLines;
+        if (Total) { Held = Chosen; HaveHeld = 1; }
+        else if (HaveHeld) {
+            Chosen = Held; HeldFrames++;
+            if (HeldLines < 12 && (HeldFrames == 1 || HeldFrames % 300 == 0)) {
+                HeldLines++;
+                Log("[volumefog] no opaque fogged triangle in this frame, the colour %06lX of the last frame that had some is kept (%u such frame(s) so far); this frame's draws: %u in all, %u with the fog off, %u blended, %u of the flashlight's replay; the game's last fog colour %06lX, fog %s",
+                    (unsigned long)Held, HeldFrames, SeenDraws, SeenNoFog, SeenBlended, SeenReplay, (unsigned long)(CurrentFog & 0xFFFFFF), FogOn ? "on" : "off");
+            }
+        }
         if (Chosen != GameColour || Frame == 1) {
             if (ColourChanges < 40) {
                 ColourChanges++;
@@ -755,6 +771,7 @@ static void BeforePresent(void *Device) {
     (void)Device;
     ProjectionCount = 0;
     memset(ColourCount, 0, sizeof ColourCount);
+    SeenDraws = SeenNoFog = SeenBlended = SeenReplay = 0;
 }
 
 static int Hook(DWORD *Vtable, int Slot, void *Ours, void *Original) {

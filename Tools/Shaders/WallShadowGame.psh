@@ -1,0 +1,18 @@
+; Written by hand (0.6.74e). A measurement view of the wall shadow pass: what the game's own receivers took off the scene, as the pass sees it.
+; s0 = the scene before the game's receivers drew, s1 = the scene after them (both at the screen's size). Output = max(s0 - s1, 0) times c1.y (premultiplied), alpha c1.z.
+; Constants: c0 = (0, 0, 0, 1); c1 = (0, brightness, alpha, 0).
+ps_2_x
+dcl t0.xy
+dcl_2d s0
+dcl_2d s1
+mov r7, c0
+mov r7.x, t0.x
+mov r7.y, t0.y
+texld r3, r7, s0
+texld r4, r7, s1
+add r3.xyz, r3, -r4
+mov r9, c1
+max r3.xyz, r3, r9.x
+mul r3.xyz, r3, r9.y
+mov r3.w, r9.z
+mov oC0, r3

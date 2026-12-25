@@ -18,4 +18,9 @@ void RiotTextureApply(void);
  * widely by the same glyph table). The picture itself keeps its real size. */
 void RiotTextureProvide(unsigned long Id, const TextureImage *Image, const char *Name, unsigned Declared);
 
+/* 0.6.70l: the id (package << 16 | resource) of the texture the calling thread is reading in the game's reader right now, 0 outside it. RiotTextureWatchReads hooks the reader
+ * (when nothing else has) and returns 1 when it is hooked; call it before the first texture is made. Used to tell which Direct3D textures belong to which package. */
+int RiotTextureWatchReads(void);
+unsigned long RiotTextureReadingId(void);
+
 #endif

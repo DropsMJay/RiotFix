@@ -110,7 +110,7 @@ typedef void (ThisCall *BloomDrawFunctionType)(unsigned *);
 static BloomDrawFunctionType OriginalDraw;
 static int Mode = BloomGame, Logging, Installed;
 static void (*ScenePass)(void *Device);
-static float Intensity = 1.0f, Threshold = 0.25f;
+static float Intensity = 1.0f, Threshold = 0.02f;
 static int WantedLevels = 3, UseMask = 1;
 static unsigned Draws, Lines, Seen[FieldCount];
 static int SeenKnown;
@@ -504,7 +504,7 @@ void RiotBloomApply(void) {
     if (CurrentGame == GameUnknown) return;
     Mode = IniInt("AdvancedVideo", "Bloom", BloomGame);
     Intensity = IniFloat("AdvancedVideo", "BloomIntensity", 1.0f);
-    Threshold = IniFloat("AdvancedVideo", "BloomThreshold", 0.25f);
+    Threshold = IniFloat("AdvancedVideo", "BloomThreshold", 0.02f);
     WantedLevels = IniInt("AdvancedVideo", "BloomLevels", 3);
     UseMask = IniInt("AdvancedVideo", "BloomMask", 1) != 0;
     Logging = IniInt("Debug", "LogBloom", 0);
@@ -530,7 +530,7 @@ void RiotBloomApply(void) {
     }
     if (Mode == BloomGame && Intensity >= 1.0f && !Logging) return;   /* the game's own: nothing to install */
     /* 0.6.66j: live in the window. The threshold and the intensity are read at every draw of our own bloom; the game's own bloom has only the intensity. */
-    if (Mode == BloomOwn) RiotLiveRegister("Bloom", "Threshold (how bright a colour must be before it blooms)", "AdvancedVideo", "fBloomThreshold", &Threshold, 0.0f, 0.75f, 0.25f);
+    if (Mode == BloomOwn) RiotLiveRegister("Bloom", "Threshold (how bright a colour must be before it blooms)", "AdvancedVideo", "fBloomThreshold", &Threshold, 0.0f, 0.75f, 0.02f);
     if (Mode != BloomOff) RiotLiveRegister("Bloom", Mode == BloomOwn ? "Intensity (the gain of the blurred bright parts)" : "Intensity (the game's bloom, 0 to 1)", "AdvancedVideo", "fBloomIntensity", &Intensity, 0.0f, Mode == BloomOwn ? 4.0f : 1.0f, 1.0f);
     InstallRedirect();
 }

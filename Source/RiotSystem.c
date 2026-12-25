@@ -258,6 +258,32 @@ static int __cdecl FrameHook(void) {
     return OriginalFrame();
 }
 
+/* 0.6.77f (second game). The level load takes about 5.3 s longer than it needs to. Proven by the log of 0.6.77e: the game's thread asks the loader for one resource after
+ * another (5_0630, then 5_0625, ...) through FUN_00469BC0 and, each time, sleeps Sleep(200) (FUN_0050E750, called at 0x469CBA) until the resource's state leaves 2. At both
+ * hang dumps the loader thread was idle (request queue empty, work event not signalled, its stack in WaitForSingleObject) while the game's thread was still in that Sleep:
+ * the resource was already loaded and the game slept out the rest of its 200 ms. About 26 resources in a row give the ~5.3 s.
+ * 0.6.77f first redirected that call to a function of ours; the log showed it crashed (the stack came back unbalanced by 4 bytes: the calling convention was read wrong
+ * from the code after the call). Now nothing is redirected: the number 200 pushed for that call, an immediate of the code, is changed to [General] iLoadWaitMs. It is
+ * found by its bytes (68 C8 00 00 00, "push 200") in the 16 bytes before the call, and only if it is there exactly once. */
+static const DWORD LoadWaitSleepCall = 0x469CBA, LoadWaitSleepFunction = 0x50E750;
+
+static void ApplyLoadWait(void) {
+    if (CurrentGame != GameTTB) return;
+    const int Milliseconds = IniInt("General", "LoadWaitMs", 1);
+    if (Milliseconds <= 0) { Log("Loading wait: the game's own (200 ms steps)"); return; }
+    if (Milliseconds > 200) { Log("General.LoadWaitMs=%d is invalid (1 to 200, or 0 for the game's own)", Milliseconds); return; }
+    const unsigned char *Call = (const unsigned char *)LoadWaitSleepCall;
+    static const unsigned char Push200[5] = { 0x68, 0xC8, 0x00, 0x00, 0x00 };
+    DWORD Found = 0; int Hits = 0;
+    for (DWORD Back = 5; Back <= 16; Back++)
+        if (memcmp(Call - Back, Push200, sizeof Push200) == 0) { Found = LoadWaitSleepCall - Back; Hits++; }
+    const int IsCall = Call[0] == 0xE8 && LoadWaitSleepCall + 5 + *(const int *)(Call + 1) == LoadWaitSleepFunction;
+    int Ok = 0;
+    if (IsCall && Hits == 1) { const DWORD Value = (DWORD)Milliseconds; Ok = WriteCode(Found + 1, &Value, 4); }
+    Log("Loading wait: the game's thread checks a requested resource every %d ms instead of 200 (the number pushed at 0x%lX): %s", Milliseconds, (unsigned long)Found,
+        Ok ? "ok" : IsCall ? (Hits ? "FAILED (more than one 'push 200' before the call)" : "FAILED (no 'push 200' within 16 bytes before the call)") : "FAILED (the call is not FUN_0050E750)");
+}
+
 void RiotTimingApply(void) {
     if (CurrentGame == GameUnknown) return;
     const TimingAddresses *T = &TimingAddressTable[CurrentGame];
@@ -269,6 +295,8 @@ void RiotTimingApply(void) {
                  WriteCode(T->EnterModelLock + 1, &T->ResourceLock, 4) && WriteCode(T->LeaveModelLock + 1, &T->ResourceLock, 4);
         Log("Loading deadlock (one lock order for models and resources): %s", Ok ? "ok" : "FAILED (unexpected bytes)");
     }
+
+    ApplyLoadWait();
 
     const int MaxFrameRate = IniInt("Video", "MaxFrameRate", 60);
     if (MaxFrameRate > 0) {

@@ -18,6 +18,7 @@
 #include "RiotRendering.h"
 #include "RiotSystem.h"
 #include "RiotDevice.h"
+#include "RiotDisplay.h"
 #include <string.h>
 #include <math.h>
 #include <stdio.h>
@@ -40,10 +41,6 @@ typedef struct {
     DWORD DeviceOffset;            /* where the renderer keeps its IDirect3DDevice9 */
     DWORD TextureVtable, TextureSize, TextureSizeReturn, TextureManager;  /* texture size (slot 4) and its manager */
     DWORD TextureD3DOffset;        /* where the texture object keeps its Direct3D texture */
-    /* The Portal class's message handlers ([AdvancedVideo] RenderAllPortals). The engine fills a table of them at start-up:
-     * PortalCloseSlot is where the "close this portal" handler is stored, and PortalOpen / PortalClose are the two
-     * handlers themselves, kept so the slot can be checked before it is changed. */
-    DWORD PortalCloseSlot, PortalOpen, PortalClose;
     /* The jz of ShadowMgr's receiver loop (FUN_004CE1A0) that skips an object whose [object + 8] lacks bit 0x2000000. */
     DWORD ReceiverFlagJump; unsigned char ReceiverBytes[6];   /* the six bytes of that jz, to be checked before they are replaced */
     /* The call that draws an object whose [object + 0x10] has bit 0x200 (a thiscall with one stack argument, RET 4), and the
@@ -52,6 +49,16 @@ typedef struct {
     /* The call that tests a ray against the triangles of one node of an object's model (FUN_0042B2F0 calls FUN_004283C0: eight
      * stack arguments, RET 0x20, the result in EAX, -1 = no hit) and that function. Ties That Bind only. */
     DWORD RayCall, RayFunction;
+    /* 0.6.70an: the distance cull of FUN_00491970 (PIH), a thiscall with one stack argument (a sphere: x, y, z, radius), RET 4. Its first test
+     * reads [object + 0x74] with no multiplier, so [AdvancedVideo] CullingRenderDistance never reached it; the two calls are in FUN_00492CC0.
+     * CullCap is the float it multiplies by 2048 for the most it allows. */
+    DWORD CullSphereCalls[2], CullSphereFunction, CullCap;
+    /* 0.6.70at: the two tests of a chunk against the screen window, both thiscalls with the window in ECX and one stack argument (RET 4), 0 =
+     * crosses the window, 1 = outside it: FUN_004BA9F0 (a box: six floats) and FUN_004BC770 (a sphere: x, y, z, radius). Their calls are all in
+     * FUN_004B7580. PIH only. */
+    DWORD WindowBoxCalls[3], WindowBoxFunction, WindowSphereCalls[2], WindowSphereFunction;
+    /* What the game multiplies the float at CullCap by (PIH: 2048, the position scale; TTB: 1, its cap is already in its own units). Only for the log. */
+    float CullCapScale;
 } RenderingAddresses;
 
 static const RenderingAddresses Addresses[GameCount] = {
@@ -66,10 +73,12 @@ static const RenderingAddresses Addresses[GameCount] = {
         0x593BF8, 0x49AF40, 0x49B03C, 0x49B0F0, 0x49B119,
         0, 8, 0x268,
         0x58FFE0, 0x445100, 0x44516A, 0x5C8BD0, 0x64,
-        0x5BA40C, 0x4C0340, 0x4C02E0,
         0x4CE71D, {0x0F,0x84,0xBA,0x02,0x00,0x00},   /* jz LAB_004CE9DD */
         0, 0,
-        0, 0 },
+        0, 0,
+        {0x492D35, 0x492DBC}, 0x491970, 0x5C6DF4,
+        {0x4B7627, 0x4B76B5, 0x4B7739}, 0x4BA9F0, {0x4B7618, 0x4B772A}, 0x4BC770,
+        2048.0f },
     /* TTB's begin (0x49FDF0) takes three arguments (texture, viewport margin, flag) and makes a depth buffer of its own
      * only when the flag is not 0. Shadow textures are made with flags 0x480001 there too (FUN_004D9860 calls FUN_0044E460). */
     [GameTTB] = {
@@ -83,10 +92,20 @@ static const RenderingAddresses Addresses[GameCount] = {
         0x5EE5D8, 0x49FDF0, 0x49FFD1, 0x4A0090, 0x4A00BF,   /* renderer A (FUN_0049EED0); begin ends in RET 0xC (0x49FFD1); end's early return (0x4A00BF) is a plain RET */
         0x5EE970, 12, 0x1B4,                                /* renderer B (FUN_004A1CF0) shares slots 12 and 14; device at +0x1B4 */
         0x5EAF48, 0x44B5F0, 0x44B6A0, 0, 0x68,              /* texture class: size function in slot 4; Direct3D texture at +0x68; its manager not read yet */
-        0x62ABEC, 0x4CC5C0, 0x4CC560,
         0x4DBDD4, {0x0F,0x84,0x37,0x03,0x00,0x00},   /* jz LAB_004DC111: the third test of FUN_004DB8F0's loop, test [esi+8], 0x2000000 at 0x4DBDCD (read in Ghidra, 0.6.50a) */
         0x4A5E9D, 0x496B80,     /* FUN_004A5DB0's call of FUN_00496B80 (MOV ESI, ECX; MOV EDI, [ESI+0x68]; later MOV EDX, [EDI] at 0x496C1A) */
-        0x42B842, 0x4283C0 },   /* FUN_0042B2F0's call of FUN_004283C0 (eight pushes, EDI last = the object, EAX the node; ends in RET 0x20; CMP EAX, -1 after it) */
+        0x42B842, 0x4283C0,     /* FUN_0042B2F0's call of FUN_004283C0 (eight pushes, EDI last = the object, EAX the node; ends in RET 0x20; CMP EAX, -1 after it) */
+        /* 0.6.77a: FUN_004959E0 is the distance cull (the same function as PIH's FUN_00491970: __thiscall (object, float *sphere), RET 4, tests [object + 8] & 0x30000000,
+         * reads [object + 0x74] and the cap DAT_00639FD4 read at 0x4959F1); its two calls are in FUN_004973C0 (PIH's FUN_00492CC0). TTB has no multiplier variable
+         * to patch: its reads of 0.75 (DAT_005E6C38, shared by ten unrelated reads) are the PIH's _DAT_0058C9C4, and the multiplier that PIH multiplies before
+         * them does not exist here. So CullSites is empty and only the call hook is used. */
+        {0x497427, 0x49749D}, 0x4959E0, 0x639FD4,
+        /* 0.6.77b: the culling window. FUN_004C5710 is the 6-float box test (PIH FUN_004BA9F0: same __thiscall (window, box), same window layout
+         * [3],[4],[0],[1], 1.0 constant DAT_005E6BFC, camera matrix DAT_007410C0), FUN_004C6FA0 the sphere test (PIH FUN_004BC770). FUN_004BD040 (the
+         * small PIH FUN_004B7580) calls the sphere at 0x4BD079 and then the box at 0x4BD0AD; the box has a second call at 0x4C006A. FUN_004C5EF0 (12-float
+         * oriented box) has no reference and is not used. */
+        {0x4C006A, 0x4BD0AD, 0}, 0x4C5710, {0x4BD079, 0}, 0x4C6FA0,
+        1.0f },
 };
 static const RenderingAddresses *A;
 
@@ -175,6 +194,10 @@ static RenderBegin3FunctionType OriginalRenderBegin3;
 static RenderEndFunctionType OriginalRenderEnd;
 static IDirect3DSurface9 *ShadowDepth, *PreviousDepth;
 static volatile LONG RenderCalls, RenderFailures, RenderRefusals;
+/* 0.6.73b: a shadow texture is being drawn (between the game's begin and end), for [Debug] iShadowDraws = 3, which lists what the casters are drawn with. */
+static volatile int ShadowPassActive;
+static unsigned ShadowPassWidth, ShadowPassHeight, ShadowPasses;
+static void NoteShadowEvent(char Kind);   /* 0.6.73c: [Debug] iShadowDraws = 4, the order of a frame's draws and shadow passes */
 
 static IDirect3DDevice9 *RendererDevice(void *Self) { return *(IDirect3DDevice9 **)((char *)Self + A->DeviceOffset); }
 
@@ -186,6 +209,13 @@ static int AfterRenderBegin(void *Self, void *Texture, int Result, LONG Call) {
         return Result;
     }
     if (!Texture || !Device) return Result;
+    ShadowPassActive = (*(DWORD *)((char *)Texture + 0x1C) & 0x480000) == 0x480000;   /* the flags shadows are made with (0x480001) */
+    if (ShadowPassActive) {
+        ShadowPassWidth = *(UINT *)((char *)Texture + 0x20);
+        ShadowPassHeight = *(UINT *)((char *)Texture + 0x24);
+        ShadowPasses++;
+        NoteShadowEvent('B');
+    }
     RiotShadowSoftBegin(Texture);    /* soft shadows: remembers that this is a shadow texture */
     RiotShadowTraceBegin(Texture);   /* a measurement; does nothing unless [Debug] ShadowDump is set */
     if (ShadowDepth) { IDirect3DSurface9_Release(ShadowDepth); ShadowDepth = NULL; }
@@ -239,6 +269,8 @@ static int ThisCall HookRenderEnd(void *Self) {
     RiotShadowTraceBeforeBlur(Device);   /* [Debug] ShadowDumpKey: the texture as the game left it */
     RiotShadowSoftEnd(Device);    /* before the dump, so that the dump shows the blurred texture */
     RiotShadowTraceEnd(Device);   /* still the device's target: what the game drew can be read */
+    if (ShadowPassActive) NoteShadowEvent('E');
+    ShadowPassActive = 0;
     int Result = OriginalRenderEnd(Self);
     if (ShadowDepth) {
         if (Device && PreviousDepth) IDirect3DDevice9_SetDepthStencilSurface(Device, PreviousDepth);
@@ -272,6 +304,76 @@ static DWORD ThisCall HookTextureSize(void *Self) {
 
 /* ================================================================ Draw distance */
 static float CullValue = 1.0f;
+
+/* The first test of FUN_00491970 culls an object whose [object + 8] has bit 0x10000000 or 0x20000000 once its sphere is farther than
+ * min([object + 0x74], cap) + radius, and reads [object + 0x74] with no multiplier. Proven in the game (0.6.70am dumps, then the byte at
+ * 0x49197C set to 0 in Cheat Engine): the props of a cell seen from afar are drawn when that test is off, and no ini setting changed that.
+ * The function's tail reads the multiplier (site 0x491A1D, already patched to CullValue) to decide the fade. So for the call the object's
+ * distance is scaled and the multiplier is 1: the first test then uses distance x multiplier and the tail the same product it always did.
+ * Both are put back afterwards. The cap is left as the game has it; it is logged. */
+typedef int (ThisCall *CullSphereFunctionType)(void *, float *);
+static CullSphereFunctionType OriginalCullSphere;
+static volatile LONG CullSphereScaled;
+static int ThisCall HookCullSphere(void *Self, float *Sphere) {
+    DWORD *Flags = (DWORD *)((char *)Self + 8);
+    float *Distance = (float *)((char *)Self + 0x74);
+    if (!(*Flags & 0x30000000) || CullValue == 1.0f) return OriginalCullSphere(Self, Sphere);
+    float SavedDistance = *Distance, SavedValue = CullValue;
+    *Distance = SavedDistance * SavedValue; CullValue = 1.0f;
+    int Result = OriginalCullSphere(Self, Sphere);
+    CullValue = SavedValue; *Distance = SavedDistance;
+    if (TraceEnabled && InterlockedIncrement(&CullSphereScaled) <= 5)
+        Log("[trace] Distance cull: object=%p distance %g x %g (cap %g) sphere radius %g -> %s", Self, SavedDistance, SavedValue,
+            *(float *)A->CullCap * A->CullCapScale, Sphere[3], Result ? "culled" : "kept");
+    return Result;
+}
+
+/* ================================================================ Culling window width ([AdvancedVideo] fCullingWindowWidth)
+ * The engine walks the zones from the camera's, each with a window on the screen (x, y from -1 to 1 for the camera's own), and lists a chunk
+ * of a reached zone when its box (FUN_004BA9F0) or sphere (FUN_004BC770) crosses that window once projected with the camera's matrix. That
+ * matrix is the 4:3 one, while the picture is widened (Hor+), so a chunk wholly inside the outer eighth of each side of a 16:9 screen was
+ * never listed and appeared only when the camera turned. Proved in the game (0.6.70at test): with both tests made to answer "crosses", the
+ * missing pieces at the edges were drawn. A side of the window that is the screen's own edge (-1 or 1; a side cut by a portal is left as the
+ * game worked it out) is now moved out by the factor the picture is wider: 0 = automatic (the lens ratio), 1 = off, or a number. */
+typedef int (ThisCall *WindowTestFunctionType)(float *, float *);
+static WindowTestFunctionType OriginalWindowBox, OriginalWindowSphere;
+static float WindowWidthSetting;
+static volatile LONG WindowWidened;
+
+static float *WidenedWindow(float *Window, float *Copy) {
+    const float Factor = WindowWidthSetting > 0.0f ? WindowWidthSetting : RiotDisplayCullingWidth();
+    if (Factor <= 1.0f) return Window;
+    memcpy(Copy, Window, 5 * sizeof(float));
+    if (Window[0] <= -1.0f) Copy[0] = Window[0] * Factor;
+    if (Window[3] >= 1.0f) Copy[3] = Window[3] * Factor;
+    if (TraceEnabled && InterlockedIncrement(&WindowWidened) <= 3)
+        Log("[trace] Culling window x %g..%g -> %g..%g (x%.3f)", Window[0], Window[3], Copy[0], Copy[3], Factor);
+    return Copy;
+}
+static int ThisCall HookWindowBox(float *Window, float *Box) {
+    float Copy[5];
+    return OriginalWindowBox(WidenedWindow(Window, Copy), Box);
+}
+static int ThisCall HookWindowSphere(float *Window, float *Sphere) {
+    float Copy[5];
+    return OriginalWindowSphere(WidenedWindow(Window, Copy), Sphere);
+}
+
+static void ApplyCullingWindow(void) {
+    if (!A->WindowBoxFunction) return;
+    WindowWidthSetting = IniFloat("AdvancedVideo", "CullingWindowWidth", 0.0f);
+    if (WindowWidthSetting < 0.0f) WindowWidthSetting = 0.0f;
+    if (WindowWidthSetting == 1.0f) { Log("Culling window width: off ([AdvancedVideo] fCullingWindowWidth 1)"); return; }
+    OriginalWindowBox = (WindowTestFunctionType)A->WindowBoxFunction;
+    OriginalWindowSphere = (WindowTestFunctionType)A->WindowSphereFunction;
+    int Boxes = 0, Spheres = 0;
+    int BoxSites = 0, SphereSites = 0;
+    for (int Index = 0; Index < 3; Index++) if (A->WindowBoxCalls[Index]) { BoxSites++; Boxes += RedirectCall(A->WindowBoxCalls[Index], A->WindowBoxFunction, (DWORD)HookWindowBox); }
+    for (int Index = 0; Index < 2; Index++) if (A->WindowSphereCalls[Index]) { SphereSites++; Spheres += RedirectCall(A->WindowSphereCalls[Index], A->WindowSphereFunction, (DWORD)HookWindowSphere); }
+    if (Boxes + Spheres > 0) RiotLiveRegister("Graphics", "Culling window width (0 = automatic, 1 = original)", "AdvancedVideo", "fCullingWindowWidth", &WindowWidthSetting, 0.0f, 8.0f, WindowWidthSetting);   /* 0.6.75f: live, to compare from one camera position */
+    if (WindowWidthSetting > 0.0f) Log("Culling window width x%g: %d/%d box tests, %d/%d sphere tests", WindowWidthSetting, Boxes, BoxSites, Spheres, SphereSites);
+    else Log("Culling window width: automatic (the widescreen lens ratio): %d/%d box tests, %d/%d sphere tests", Boxes, BoxSites, Spheres, SphereSites);
+}
 
 /* ================================================================ Apply settings */
 static void InstallRenderHooks(void) {
@@ -485,54 +587,27 @@ static void ApplyLod(void) {
     Log("Object LOD x%.2f%s: %s", Scale, Note, RedirectCall(A->StaticLodCall, A->StaticLodFunction, (DWORD)HookStaticLod) ? "ok" : "FAILED");
 }
 
-/* Draw distance multiplier (PIH only). */
+/* Draw distance multiplier. PIH: the multiplier variable's reads are redirected and the distance cull is hooked. TTB (0.6.77a): only the distance cull is hooked,
+ * because it has no multiplier variable; the hook scales [object + 0x74], which the cull's first test and its tail (x 0.75) both read. */
 static void ApplyCullDistance(void) {
-    float Multiplier = IniFloat("AdvancedVideo", "CullingRenderDistance", 0.0f);
+    float Multiplier = IniFloat("AdvancedVideo", "CullingRenderDistance", 3.0f);
     if (Multiplier <= 0.0f) return;
-    if (!A->CullCount) { Log("Draw.CullDistanceMultiplier: not present in this engine version"); return; }
-    CullValue = Multiplier; int Patched = 0;
-    unsigned char Fld[6] = {0xD9, 0x05}; memcpy(Fld + 2, &A->CullVariable, 4);
-    for (int Index = 0; Index < A->CullCount; Index++)
-        if (BytesAre(A->CullSites[Index], Fld, 6)) { DWORD Address = (DWORD)&CullValue; Patched += WriteCode(A->CullSites[Index] + 2, &Address, 4); }
-    Log("Draw distance x%.2f: %d/%d sites", Multiplier, Patched, A->CullCount);
+    if (!A->CullCount && !A->CullSphereFunction) { Log("Draw.CullDistanceMultiplier: not present in this engine version"); return; }
+    CullValue = Multiplier;
+    if (A->CullCount) {
+        int Patched = 0;
+        unsigned char Fld[6] = {0xD9, 0x05}; memcpy(Fld + 2, &A->CullVariable, 4);
+        for (int Index = 0; Index < A->CullCount; Index++)
+            if (BytesAre(A->CullSites[Index], Fld, 6)) { DWORD Address = (DWORD)&CullValue; Patched += WriteCode(A->CullSites[Index] + 2, &Address, 4); }
+        Log("Draw distance x%.2f: %d/%d sites", Multiplier, Patched, A->CullCount);
+    }
+    if (A->CullSphereFunction) {
+        int Hooked = 0;
+        OriginalCullSphere = (CullSphereFunctionType)A->CullSphereFunction;
+        for (int Index = 0; Index < 2; Index++) Hooked += RedirectCall(A->CullSphereCalls[Index], A->CullSphereFunction, (DWORD)HookCullSphere);
+        Log("Draw distance x%.2f of the objects with a distance limit of their own (cap %g): %d/2 calls", Multiplier, *(float *)A->CullCap * A->CullCapScale, Hooked);
+    }
 }
-
-/* All portals open ([AdvancedVideo] RenderAllPortals).
- *
- * The engine culls with zones joined by portals: a camera zone starts with the whole screen, a link through an open
- * portal passes the zone's window clipped to the portal's screen rectangle, and a chunk is drawn when its zone was
- * reached and its box overlaps that window. A closed portal stops the walk, so everything beyond it goes undrawn.
- * Shut doors are handled - a door opens its portal as it starts to swing, so the room behind an ajar door is never
- * hidden - but a shut barred gate is a closed portal you can see straight through, and the level's hand-written
- * visibility lists only patch some of those. Measured in 1a: a cell's list holds 11 of the level's 83 zones, all
- * inside death row, so from a cell the main hall exists only through an open portal.
- *
- * The portal's state is bit 0 of a word at +0x10, and opening or closing also clears or sets a bit in a flag word of
- * both of its zones (PIH +0x42 bit 1, TTB +6 bit 0x100). Rather than write any of that by hand, this puts the
- * engine's own "open" handler into the table slot its "close" handler lives in: every request to close a portal then
- * opens it instead, through the engine's own code, with the zone flags kept in step. One dword.
- *
- * The slot is filled by the exe's own start-up code, which runs after RiotFix's DllMain, so this is applied from a
- * frame callback and only once the slot is seen holding the close handler it is supposed to hold. */
-static int OpenPortalsWanted, PortalsOpened;
-static void OpenAllPortals(void) {
-    if (!OpenPortalsWanted || PortalsOpened || !A->PortalCloseSlot) return;
-    DWORD *Slot = (DWORD *)A->PortalCloseSlot;
-    if (*Slot != A->PortalClose) return;             /* not filled in yet, or not the build we measured */
-    const DWORD Open = A->PortalOpen;
-    PortalsOpened = WriteCode(A->PortalCloseSlot, &Open, 4);
-    Log("Draw: every portal kept open (the close handler now opens): %s", PortalsOpened ? "ok" : "FAILED");
-    if (!PortalsOpened) PortalsOpened = 1;           /* do not keep trying a write that failed */
-}
-
-static void ApplyOpenPortals(void) {
-    OpenPortalsWanted = IniInt("AdvancedVideo", "RenderAllPortals", 0);
-    if (!OpenPortalsWanted) return;
-    if (!A->PortalCloseSlot) { Log("Draw.OpenAllPortals: not available in this game yet"); return; }
-    Log("Draw: all portals will be kept open (applied on the first frame, after the engine fills its own table)");
-    RiotTimingOnFrame(OpenAllPortals);
-}
-
 
 void RiotRenderingApply(void) {
     if (CurrentGame == GameUnknown) return;
@@ -546,7 +621,7 @@ void RiotRenderingApply(void) {
     ApplyShadowAngle();
     ApplyLod();
     ApplyCullDistance();
-    ApplyOpenPortals();
+    ApplyCullingWindow();
 }
 
 
@@ -794,7 +869,12 @@ void RiotShadowSoftApply(void) {
  *                               silhouette looks like (hard or already soft), whether it touches the texture's edge
  *                               (a blur would pull in the edge's colour) and which colour is the shadow.
  *   [Debug] ShadowDumpSkip = K  leaves the first K shadow passes out (the first ones come while a level loads).
- *   [Debug] ShadowDraws = 1     (2 = also the draws themselves, of the first 3 frames with 5 or more of them) watches the vertex shader the receivers are drawn with (found by the constants it reads: c55 to
+ *   [Debug] ShadowDraws = 1     (4 = also, for the first three frames with a shadow pass after frame 600, every draw of the frame in order, grouped in runs
+ *                               of the same vertex shader, vertex format, blend state and constants c0 to c3, with the shadow passes marked, and the vertex
+ *                               declaration of each kind of draw; 0.6.73c. 3 = also, once the game is running, the first 80 draws made while a shadow texture is drawn, the casters': their vertex
+ *                               shader (tokens written the first time), vertex format, the constants c0 to c15 and the texture drawn into, and, for the
+ *                               receivers, the vertex shader's tokens and the constants c55 to c59 with the texture bound at stage 0, to tell how a shadow
+ *                               is put on a surface; 0.6.73b. 2 = also the draws themselves, of the first 3 frames with 5 or more of them) watches the vertex shader the receivers are drawn with (found by the constants it reads: c55 to
  *                               c59, which no other shader of the game touches) and, for the draws made with it, writes to the
  *                               log each distinct set of states: the render target, the render states that matter for a
  *                               blend, and for the first three stages the texture bound, the stage states and the sampler
@@ -821,6 +901,7 @@ enum {
 };
 
 static int TraceSettingsRead, DumpCount, DumpSkip, DrawsWanted, DumpKey;
+static float ShadowOpacity = 0.5f;   /* 0.6.73: [AdvancedVideo] fShadowOpacity (0.5 unless the ini says otherwise); 1 = the game's own, nothing is hooked */
 
 static void ReadShadowTraceSettings(void) {
     if (TraceSettingsRead) return;
@@ -829,13 +910,16 @@ static void ReadShadowTraceSettings(void) {
     DumpSkip = IniInt("Debug", "ShadowDumpSkip", 0);
     DrawsWanted = IniInt("Debug", "ShadowDraws", 0);
     DumpKey = IniInt("Debug", "ShadowDumpKey", 0);
+    ShadowOpacity = IniFloat("AdvancedVideo", "ShadowOpacity", 0.5f);
+    if (!(ShadowOpacity >= 0.0f)) ShadowOpacity = 0.0f;
+    if (ShadowOpacity > 1.0f) ShadowOpacity = 1.0f;
     if (DumpKey < 0 || DumpKey > 254) DumpKey = 0;
     if (DumpCount < 0) DumpCount = 0;
     if (DumpCount > 64) DumpCount = 64;
     if (DumpSkip < 0) DumpSkip = 0;
 }
 
-int RiotShadowTraceDumpWanted(void) { ReadShadowTraceSettings(); return DumpCount > 0 || DumpKey > 0; }
+int RiotShadowTraceDumpWanted(void) { ReadShadowTraceSettings(); return DumpCount > 0 || DumpKey > 0 || DrawsWanted >= 3; }   /* 0.6.73b: 3 needs the begin/end hooks to know a shadow pass is on */
 
 /* ================================================================ The shadow textures, written out */
 static int TracePending;
@@ -1008,10 +1092,32 @@ static void *CurrentShader;
 static unsigned long DrawsThisFrame, MostInFrame, DrawsTotal, Frames;
 static int Snapshots, SeenCount, TraceFailed;
 static DWORD SeenHashes[MostDrawLines];
+enum { MostConstantValues = 16 };
+static DWORD ConstantValueHashes[MostConstantValues];
+static int ConstantValuesSeen;
 
 /* A source operand of vs_1_x that is the constant register Number, with any swizzle or modifier and no relative
  * addressing: bit 31 set, register type 2 in bits 28..30, the high type bits (11, 12) and the relative bit (13) clear. */
 static int ReadsConstant(DWORD Token, unsigned Number) { return (Token & 0xF0003FFFu) == (0xA0000000u | Number); }
+
+static DWORD HashOf(const void *Data, size_t Size);
+/* 0.6.73c: every vertex shader the game makes (token count and a hash of the tokens), so that a draw can be told by its shader. */
+enum { MostShaderInfos = 512 };
+typedef struct { void *Shader; unsigned Tokens; DWORD Hash; } ShaderInfo;
+static ShaderInfo ShaderInfos[MostShaderInfos];
+static int ShaderInfoCount;
+
+/* 0.6.73b: a vertex shader's tokens, eight to a line, so that it can be read (disassembled) from the log. */
+static void LogShaderTokens(const char *What, const DWORD *Tokens, unsigned Count) {
+    char Line[160];
+    for (unsigned From = 0; From < Count; From += 8) {
+        size_t Used = 0;
+        Line[0] = 0;
+        for (unsigned Index = From; Index < From + 8 && Index < Count; Index++)
+            Used += (size_t)snprintf(Line + Used, sizeof Line - Used, "%s%08lX", Index > From ? " " : "", (unsigned long)Tokens[Index]);
+        Log("[shadow]   %s tokens %u: %s", What, From, Line);
+    }
+}
 
 /* The receivers' shader is the one that reads c55 (the light), c56 (offset and scale) and c57 to c59 (the planes). */
 static int LooksLikeReceiver(const DWORD *Function, unsigned *Length) {
@@ -1033,10 +1139,18 @@ static int ReceiverIndex(void *Shader) {
 static HRESULT STDMETHODCALLTYPE WatchedCreateVertexShader(void *Self, const DWORD *Function, void **Made) {
     const HRESULT Result = OriginalCreateVertexShader(Self, Function, Made);
     unsigned Length;
+    if (SUCCEEDED(Result) && Made && *Made && Function && DrawsWanted >= 4 && ShaderInfoCount < MostShaderInfos) {
+        unsigned End = 1;
+        while (End < MostTokens && Function[End] != 0x0000FFFFu) End++;
+        ShaderInfos[ShaderInfoCount].Shader = *Made;
+        ShaderInfos[ShaderInfoCount].Tokens = End;
+        ShaderInfos[ShaderInfoCount++].Hash = HashOf(Function, (size_t)(End + 1) * sizeof(DWORD));
+    }
     if (SUCCEEDED(Result) && Made && *Made && Function && ReceiverCount < MostReceivers && LooksLikeReceiver(Function, &Length)) {
         ReceiverLength[ReceiverCount] = Length;
         Receivers[ReceiverCount++] = *Made;
         Log("[shadow] vertex shader %p reads c55 to c59 (%u tokens): taken as a shadow receiver's (%d so far)", *Made, Length, ReceiverCount);
+        if (DrawsWanted >= 3) LogShaderTokens("receiver shader", Function, Length + 1);   /* Length is the index of the end token */
     }
     return Result;
 }
@@ -1185,6 +1299,8 @@ typedef struct {
     DWORD TargetWidth, TargetHeight;
     int ChainCount;
     DWORD Chain[8];
+    float Planes[20], Colour[4];   /* 0.6.73b: c55 to c59 and c80 as the draw was made */
+    void *Texture0;                /* 0.6.73b: the texture bound at stage 0 (the shadow) */
 } FrameDraw;
 static FrameDraw FrameDraws[MostFrameDraws];
 static int FrameDrawCount, FramesWritten;
@@ -1231,6 +1347,15 @@ static void NoteDraw(void *Device, int Indexed, unsigned Type, unsigned Primitiv
             if (Value >= 0x401000u && Value < 0x5C0000u) Draw->Chain[Draw->ChainCount++] = Value;
         }
         if (Buffer) IDirect3DVertexBuffer9_Release(Buffer);    /* the address is only written down */
+        memset(Draw->Planes, 0, sizeof Draw->Planes);
+        memset(Draw->Colour, 0, sizeof Draw->Colour);
+        Draw->Texture0 = NULL;
+        if (DrawsWanted >= 3) {
+            IDirect3DBaseTexture9 *Shadow = NULL;
+            IDirect3DDevice9_GetVertexShaderConstantF((IDirect3DDevice9 *)Device, 55, Draw->Planes, 5);
+            IDirect3DDevice9_GetVertexShaderConstantF((IDirect3DDevice9 *)Device, 80, Draw->Colour, 1);
+            if (SUCCEEDED(IDirect3DDevice9_GetTexture((IDirect3DDevice9 *)Device, 0, &Shadow)) && Shadow) { Draw->Texture0 = (void *)Shadow; IDirect3DBaseTexture9_Release(Shadow); }
+        }
         Draw->Stride1 = Draw->Stride2 = 0;
         for (UINT Stream = 1; Stream <= 2; Stream++) {
             IDirect3DVertexBuffer9 *Other = NULL;
@@ -1239,8 +1364,23 @@ static void NoteDraw(void *Device, int Indexed, unsigned Type, unsigned Primitiv
             if (Other) { if (Stream == 1) Draw->Stride1 = OtherStride; else Draw->Stride2 = OtherStride; IDirect3DVertexBuffer9_Release(Other); }
         }
     }
-    if (TraceFailed || SeenCount >= MostDrawLines || Snapshots >= MostSnapshots || DrawsTotal % SnapshotEvery != 1) return;
+    if (!DrawsWanted || TraceFailed || SeenCount >= MostDrawLines || Snapshots >= MostSnapshots || DrawsTotal % SnapshotEvery != 1) return;
     Snapshots++;
+    {   /* 0.6.72b: the shadow colour. The receivers' vertex shader is said to write a fixed colour from c80 (Docs/Graphics.md); the values the
+         * receivers are drawn with, c80 and c81, are written the first time each pair is seen (sampled like the states), to see what the shadow subtracts
+         * from the scene (the blend is SRCALPHA / ONE with REVSUBTRACT). */
+        float Constants[8] = { 0 };
+        if (SUCCEEDED(IDirect3DDevice9_GetVertexShaderConstantF((IDirect3DDevice9 *)Device, 80, Constants, 2))) {
+            const DWORD ConstantsHash = HashOf(Constants, sizeof Constants);
+            int Known = 0;
+            for (int Index = 0; Index < ConstantValuesSeen && Index < MostConstantValues; Index++) if (ConstantValueHashes[Index] == ConstantsHash) Known = 1;
+            if (!Known && ConstantValuesSeen < MostConstantValues) {
+                ConstantValueHashes[ConstantValuesSeen++] = ConstantsHash;
+                Log("[shadow] receiver draw #%lu: c80 = (%g, %g, %g, %g), c81 = (%g, %g, %g, %g)", DrawsTotal, (double)Constants[0], (double)Constants[1],
+                    (double)Constants[2], (double)Constants[3], (double)Constants[4], (double)Constants[5], (double)Constants[6], (double)Constants[7]);
+            }
+        }
+    }
     Snapshot Now;
     if (!Take((IDirect3DDevice9 *)Device, &Now)) { TraceFailed = 1; return; }
     const DWORD Hash = HashOf(&Now, sizeof Now);
@@ -1250,15 +1390,251 @@ static void NoteDraw(void *Device, int Indexed, unsigned Type, unsigned Primitiv
     if (SeenCount == MostDrawLines) Log("[shadow] %d different sets of states written; no more are looked for", MostDrawLines);
 }
 
+/* 0.6.73b: [Debug] iShadowDraws = 3, what the game draws INTO a shadow texture (the casters). To put the shadows on walls too, the
+ * shadow could be made from a depth map drawn from the same light with the same casters; this writes what that needs to know: the vertex
+ * shader (its tokens the first time each is seen), the vertex format, the constants c0 to c15 (where a light's view and projection would
+ * be) and the texture drawn into, which the receivers' stage 0 texture (written with the frame's receiver draws) can be matched with.
+ * Only the first 80 such draws after 300 frames (the first ones come while a level loads), and the constants only when they change. */
+enum { MostCasterDraws = 80, MostCasterShaders = 4, MostCasterConstants = 12, CasterRegisters = 16 };
+static int CasterDrawsLogged, CasterShadersSeen, CasterConstantsSeen;
+static DWORD CasterShaderHashes[MostCasterShaders], CasterConstantHashes[MostCasterConstants];
+
+static void NoteCasterDraw(void *Device, int Indexed, unsigned Type, unsigned Primitives, unsigned Vertices, DWORD Caller) {
+    IDirect3DDevice9 *D3D = (IDirect3DDevice9 *)Device;
+    if (!ShadowPassActive || DrawsWanted < 3 || Frames < 300 || CasterDrawsLogged >= MostCasterDraws) return;
+    CasterDrawsLogged++;
+    UINT Strides[3] = { 0, 0, 0 };
+    for (UINT Stream = 0; Stream < 3; Stream++) {
+        IDirect3DVertexBuffer9 *Buffer = NULL;
+        UINT Offset = 0;
+        IDirect3DDevice9_GetStreamSource(D3D, Stream, &Buffer, &Offset, &Strides[Stream]);
+        if (Buffer) IDirect3DVertexBuffer9_Release(Buffer);
+    }
+    void *TargetTexture = NULL;
+    IDirect3DSurface9 *Target = NULL;
+    if (SUCCEEDED(IDirect3DDevice9_GetRenderTarget(D3D, 0, &Target)) && Target) {
+        IDirect3DTexture9 *Container = NULL;
+        if (SUCCEEDED(IDirect3DSurface9_GetContainer(Target, &TextureIid, (void **)&Container)) && Container) { TargetTexture = (void *)Container; IDirect3DTexture9_Release(Container); }
+        IDirect3DSurface9_Release(Target);
+    }
+    static DWORD Tokens[MostTokens];
+    unsigned Count = 0;
+    DWORD ShaderHash = 0;
+    IDirect3DVertexShader9 *Shader = NULL;
+    if (SUCCEEDED(IDirect3DDevice9_GetVertexShader(D3D, &Shader)) && Shader) {
+        UINT Size = 0;
+        if (SUCCEEDED(IDirect3DVertexShader9_GetFunction(Shader, NULL, &Size)) && Size <= sizeof Tokens &&
+            SUCCEEDED(IDirect3DVertexShader9_GetFunction(Shader, Tokens, &Size))) { Count = Size / 4; ShaderHash = HashOf(Tokens, Size); }
+        IDirect3DVertexShader9_Release(Shader);
+    }
+    Log("[shadow] caster draw #%d, shadow pass %u (%ux%u), texture %p: %s type %u, %u primitives, %u vertices, strides %u %u %u, %s, called from 0x%08lX",
+        CasterDrawsLogged, ShadowPasses, ShadowPassWidth, ShadowPassHeight, TargetTexture, Indexed ? "DrawIndexedPrimitive" : "DrawPrimitive", Type,
+        Primitives, Vertices, (unsigned)Strides[0], (unsigned)Strides[1], (unsigned)Strides[2],
+        Count ? "vertex shader" : "no vertex shader (fixed function)", (unsigned long)Caller);
+    if (Count) {
+        int Known = 0;
+        for (int Index = 0; Index < CasterShadersSeen; Index++) if (CasterShaderHashes[Index] == ShaderHash) Known = 1;
+        Log("[shadow]   vertex shader hash %08lX, %u tokens%s", (unsigned long)ShaderHash, Count, Known ? "" : " (first time)");
+        if (!Known && CasterShadersSeen < MostCasterShaders) { CasterShaderHashes[CasterShadersSeen++] = ShaderHash; LogShaderTokens("caster shader", Tokens, Count); }
+    }
+    else {   /* fixed function: the transforms are what the light is */
+        D3DMATRIX Matrix;
+        static const struct { D3DTRANSFORMSTATETYPE State; const char *Name; } Transforms[] = { { D3DTS_WORLD, "world" }, { D3DTS_VIEW, "view" }, { D3DTS_PROJECTION, "projection" } };
+        for (int Index = 0; Index < 3; Index++)
+            if (SUCCEEDED(IDirect3DDevice9_GetTransform(D3D, Transforms[Index].State, &Matrix)))
+                Log("[shadow]   %s: (%g %g %g %g) (%g %g %g %g) (%g %g %g %g) (%g %g %g %g)", Transforms[Index].Name,
+                    (double)Matrix._11, (double)Matrix._12, (double)Matrix._13, (double)Matrix._14, (double)Matrix._21, (double)Matrix._22, (double)Matrix._23, (double)Matrix._24,
+                    (double)Matrix._31, (double)Matrix._32, (double)Matrix._33, (double)Matrix._34, (double)Matrix._41, (double)Matrix._42, (double)Matrix._43, (double)Matrix._44);
+    }
+    float Constants[CasterRegisters * 4];
+    if (SUCCEEDED(IDirect3DDevice9_GetVertexShaderConstantF(D3D, 0, Constants, CasterRegisters))) {
+        const DWORD ConstantsHash = HashOf(Constants, sizeof Constants);
+        int Known = 0;
+        for (int Index = 0; Index < CasterConstantsSeen; Index++) if (CasterConstantHashes[Index] == ConstantsHash) Known = 1;
+        if (!Known && CasterConstantsSeen < MostCasterConstants) {
+            CasterConstantHashes[CasterConstantsSeen++] = ConstantsHash;
+            for (int Row = 0; Row < CasterRegisters; Row += 4)
+                Log("[shadow]   c%d..c%d: (%g %g %g %g) (%g %g %g %g) (%g %g %g %g) (%g %g %g %g)", Row, Row + 3,
+                    (double)Constants[Row * 4], (double)Constants[Row * 4 + 1], (double)Constants[Row * 4 + 2], (double)Constants[Row * 4 + 3],
+                    (double)Constants[Row * 4 + 4], (double)Constants[Row * 4 + 5], (double)Constants[Row * 4 + 6], (double)Constants[Row * 4 + 7],
+                    (double)Constants[Row * 4 + 8], (double)Constants[Row * 4 + 9], (double)Constants[Row * 4 + 10], (double)Constants[Row * 4 + 11],
+                    (double)Constants[Row * 4 + 12], (double)Constants[Row * 4 + 13], (double)Constants[Row * 4 + 14], (double)Constants[Row * 4 + 15]);
+        }
+    }
+}
+
+/* 0.6.73c: [Debug] iShadowDraws = 4, the order of a frame. The shadow of a wall could be made by drawing the world again with the receivers' shader
+ * right after a shadow pass (the texture is drawn over by the next one); that needs to know what comes before and after a pass, which vertex shader
+ * and vertex format the world is drawn with, and which draws keep the same constants c0 to c3 (a mesh whose vertices are in world coordinates is drawn
+ * with the camera's matrix and nothing else). Every draw of a frame is kept (the event), the frames with a shadow pass are written as runs of draws
+ * alike, the pass begin and end marked. */
+enum { MostEvents = 6000, MostCensusFrames = 3, MostRunLines = 60, MostDeclarations = 14, MostMatrices = 64 };
+typedef struct { char Kind; unsigned Pass, Tokens, Primitives, Stride; DWORD Shader, Matrix, Mode; float C0to3[16], C4to5[8], C57to59[12]; } Event;
+static Event Events[MostEvents];
+static int EventCount, CensusFramesWritten, FrameHadPass;
+static DWORD DeclarationKeys[MostDeclarations];
+static int DeclarationsSeen;
+
+static void NoteShadowEvent(char Kind) {
+    if (DrawsWanted < 4 || Frames < 600 || EventCount >= MostEvents) return;
+    Event *Now = &Events[EventCount++];
+    memset(Now, 0, sizeof *Now);
+    Now->Kind = Kind;
+    Now->Pass = ShadowPasses;
+    if (Kind == 'B') FrameHadPass = 1;
+}
+
+static void NoteCensusDraw(void *Device, unsigned Primitives) {
+    if (DrawsWanted < 4 || Frames < 600 || EventCount >= MostEvents) return;
+    IDirect3DDevice9 *D3D = (IDirect3DDevice9 *)Device;
+    Event *Now = &Events[EventCount++];
+    memset(Now, 0, sizeof *Now);
+    Now->Kind = ShadowPassActive ? 'C' : ReceiverIndex(CurrentShader) >= 0 ? 'R' : 'W';
+    Now->Pass = ShadowPassActive ? ShadowPasses : 0;
+    Now->Primitives = Primitives;
+    for (int Index = 0; Index < ShaderInfoCount; Index++)
+        if (ShaderInfos[Index].Shader == CurrentShader) { Now->Shader = ShaderInfos[Index].Hash; Now->Tokens = ShaderInfos[Index].Tokens; break; }
+    float Matrix[16];
+    Now->Matrix = SUCCEEDED(IDirect3DDevice9_GetVertexShaderConstantF(D3D, 0, Matrix, 4)) ? HashOf(Matrix, sizeof Matrix) : 0;
+    memcpy(Now->C0to3, Matrix, sizeof Matrix);
+    if (Now->Kind == 'R') {
+        IDirect3DDevice9_GetVertexShaderConstantF(D3D, 4, Now->C4to5, 2);
+        IDirect3DDevice9_GetVertexShaderConstantF(D3D, 57, Now->C57to59, 3);
+    }
+    DWORD Blend = 0, ZWrite = 0, AlphaTest = 0;
+    IDirect3DDevice9_GetRenderState(D3D, D3DRS_ALPHABLENDENABLE, &Blend);
+    IDirect3DDevice9_GetRenderState(D3D, D3DRS_ZWRITEENABLE, &ZWrite);
+    IDirect3DDevice9_GetRenderState(D3D, D3DRS_ALPHATESTENABLE, &AlphaTest);
+    Now->Mode = (Blend ? 1u : 0u) | (ZWrite ? 2u : 0u) | (AlphaTest ? 4u : 0u);
+    IDirect3DVertexBuffer9 *Buffer = NULL;
+    UINT Offset = 0, Stride = 0;
+    IDirect3DDevice9_GetStreamSource(D3D, 0, &Buffer, &Offset, &Stride);
+    if (Buffer) IDirect3DVertexBuffer9_Release(Buffer);
+    Now->Stride = Stride;
+    const DWORD Key = Now->Shader * 31u + Stride * 7u + (DWORD)Now->Kind;
+    int Known = 0;
+    for (int Index = 0; Index < DeclarationsSeen; Index++) if (DeclarationKeys[Index] == Key) Known = 1;
+    if (Known || DeclarationsSeen >= MostDeclarations) return;
+    DeclarationKeys[DeclarationsSeen++] = Key;
+    IDirect3DVertexDeclaration9 *Declaration = NULL;
+    if (SUCCEEDED(IDirect3DDevice9_GetVertexDeclaration(D3D, &Declaration)) && Declaration) {
+        D3DVERTEXELEMENT9 Elements[MAXD3DDECLLENGTH + 1];
+        UINT Count = 0;
+        if (SUCCEEDED(IDirect3DVertexDeclaration9_GetDeclaration(Declaration, Elements, &Count))) {
+            char Text[400];
+            size_t Used = 0;
+            Text[0] = 0;
+            for (UINT Element = 0; Element < Count && Elements[Element].Stream != 0xFF && Used + 40 < sizeof Text; Element++)
+                Used += (size_t)snprintf(Text + Used, sizeof Text - Used, "%s[s%u +%u type %u usage %u/%u]", Element ? " " : "", (unsigned)Elements[Element].Stream,
+                                         (unsigned)Elements[Element].Offset, (unsigned)Elements[Element].Type, (unsigned)Elements[Element].Usage, (unsigned)Elements[Element].UsageIndex);
+            Log("[shadow] census: a %c draw with vertex shader %08lX (%u tokens), stream 0 stride %u uses the declaration %s", Now->Kind, (unsigned long)Now->Shader, Now->Tokens, (unsigned)Stride, Text);
+        }
+        IDirect3DVertexDeclaration9_Release(Declaration);
+    }
+}
+
+static void PrintCensus(void) {
+    if (DrawsWanted >= 4 && EventCount > 0 && FrameHadPass && CensusFramesWritten < MostCensusFrames) {
+        CensusFramesWritten++;
+        DWORD Matrices[MostMatrices];
+        unsigned MatrixDraws[MostMatrices];
+        int MatrixCount = 0;
+        for (int Index = 0; Index < EventCount; Index++) {
+            if (Events[Index].Kind != 'W') continue;
+            int Slot = 0;
+            while (Slot < MatrixCount && Matrices[Slot] != Events[Index].Matrix) Slot++;
+            if (Slot == MatrixCount && MatrixCount < MostMatrices) { Matrices[MatrixCount] = Events[Index].Matrix; MatrixDraws[MatrixCount++] = 0; }
+            if (Slot < MatrixCount) MatrixDraws[Slot]++;
+        }
+        DWORD Common = 0;
+        unsigned CommonDraws = 0;
+        for (int Slot = 0; Slot < MatrixCount; Slot++) if (MatrixDraws[Slot] > CommonDraws) { CommonDraws = MatrixDraws[Slot]; Common = Matrices[Slot]; }
+        Log("[shadow] census of frame %lu: %d event(s); of the draws that are not receivers or casters, %u keep the same c0 to c3 (hash %08lX, taken as the camera's) among %d different sets",
+            Frames, EventCount, CommonDraws, (unsigned long)Common, MatrixCount);
+        for (int Slot = 0; Slot < EventCount; Slot++) {
+            const Event *Now = &Events[Slot];
+            if (Now->Kind == 'W' && Now->Matrix == Common) {
+                Log("[shadow] camera c0..c3 (the commonest set): %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g",
+                    Now->C0to3[0], Now->C0to3[1], Now->C0to3[2], Now->C0to3[3], Now->C0to3[4], Now->C0to3[5], Now->C0to3[6], Now->C0to3[7],
+                    Now->C0to3[8], Now->C0to3[9], Now->C0to3[10], Now->C0to3[11], Now->C0to3[12], Now->C0to3[13], Now->C0to3[14], Now->C0to3[15]);
+                break;
+            }
+        }
+        for (int Slot = 0; Slot < EventCount; Slot++) {
+            const Event *Now = &Events[Slot];
+            if (Now->Kind != 'R') continue;
+            Log("[shadow] receiver %d, %u primitives: c0..c3 %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g", Slot, Now->Primitives,
+                Now->C0to3[0], Now->C0to3[1], Now->C0to3[2], Now->C0to3[3], Now->C0to3[4], Now->C0to3[5], Now->C0to3[6], Now->C0to3[7],
+                Now->C0to3[8], Now->C0to3[9], Now->C0to3[10], Now->C0to3[11], Now->C0to3[12], Now->C0to3[13], Now->C0to3[14], Now->C0to3[15]);
+            Log("[shadow]   c4 %g %g %g %g c5 %g %g %g %g | c57 %g %g %g %g c58 %g %g %g %g c59 %g %g %g %g",
+                Now->C4to5[0], Now->C4to5[1], Now->C4to5[2], Now->C4to5[3], Now->C4to5[4], Now->C4to5[5], Now->C4to5[6], Now->C4to5[7],
+                Now->C57to59[0], Now->C57to59[1], Now->C57to59[2], Now->C57to59[3], Now->C57to59[4], Now->C57to59[5], Now->C57to59[6], Now->C57to59[7],
+                Now->C57to59[8], Now->C57to59[9], Now->C57to59[10], Now->C57to59[11]);
+        }
+        int Lines = 0, Draws = 0;
+        unsigned long Primitives = 0;
+        Event Run;
+        memset(&Run, 0, sizeof Run);
+        int RunCamera = 0;
+        for (int Index = 0; Index <= EventCount; Index++) {
+            const Event *Now = Index < EventCount ? &Events[Index] : NULL;
+            const int Camera = Now && Now->Matrix == Common;
+            const int Same = Now && Draws > 0 && Now->Kind == Run.Kind && Now->Pass == Run.Pass && Now->Shader == Run.Shader && Now->Stride == Run.Stride &&
+                             Now->Mode == Run.Mode && Camera == RunCamera && Now->Kind != 'B' && Now->Kind != 'E';
+            if (Draws > 0 && !Same) {
+                if (Lines++ < MostRunLines)
+                    Log("[shadow]   %c%s vertex shader %08lX (%u tokens), stride %u, blend %d zwrite %d atest %d%s: %d draw(s), %lu primitives", Run.Kind, Run.Kind == 'C' ? " (in a shadow pass)" : "",
+                        (unsigned long)Run.Shader, Run.Tokens, Run.Stride, (int)(Run.Mode & 1), (int)((Run.Mode >> 1) & 1), (int)((Run.Mode >> 2) & 1),
+                        RunCamera ? ", c0 to c3 as the camera's" : "", Draws, Primitives);
+                Draws = 0; Primitives = 0;
+            }
+            if (!Now) break;
+            if (Now->Kind == 'B' || Now->Kind == 'E') {
+                if (Lines++ < MostRunLines) Log("[shadow]   ---- shadow pass %u %s", Now->Pass, Now->Kind == 'B' ? "begins" : "ends");
+                continue;
+            }
+            if (Draws == 0) { Run = *Now; RunCamera = Camera; }
+            Draws++;
+            Primitives += Now->Primitives;
+        }
+        if (Lines > MostRunLines) Log("[shadow]   (%d more lines left out)", Lines - MostRunLines);
+    }
+    EventCount = 0;
+    FrameHadPass = 0;
+}
+
+/* 0.6.73: [AdvancedVideo] fShadowOpacity. The receivers are drawn with the fixed-function blend SRCALPHA / ONE, REVSUBTRACT: a shadow subtracts
+ * (texture x diffuse colour) x alpha from the scene, so where the scene is darker than that it goes black. The diffuse colour is the receivers'
+ * vertex shader constant c80 (measured: 0.247059 grey). Scaling its colour by the opacity scales what is subtracted, and the alpha, which the alpha
+ * test reads, is left alone. The value is put back after the draw. */
+static int DimShadow(void *Device, float Saved[4]) {
+    if (ShadowOpacity >= 1.0f || ReceiverIndex(CurrentShader) < 0) return 0;
+    if (FAILED(IDirect3DDevice9_GetVertexShaderConstantF((IDirect3DDevice9 *)Device, 80, Saved, 1))) return 0;
+    const float Dimmed[4] = { Saved[0] * ShadowOpacity, Saved[1] * ShadowOpacity, Saved[2] * ShadowOpacity, Saved[3] };
+    return SUCCEEDED(IDirect3DDevice9_SetVertexShaderConstantF((IDirect3DDevice9 *)Device, 80, Dimmed, 1));
+}
+
 static HRESULT STDMETHODCALLTYPE WatchedDrawPrimitive(void *Self, D3DPRIMITIVETYPE Type, UINT StartVertex, UINT Count) {
+    NoteCasterDraw(Self, 0, (unsigned)Type, Count, 0, (DWORD)(size_t)__builtin_return_address(0));
+    NoteCensusDraw(Self, Count);
     NoteDraw(Self, 0, (unsigned)Type, Count, 0, (DWORD)(size_t)__builtin_return_address(0), (const DWORD *)__builtin_frame_address(0));
-    return OriginalDrawPrimitive(Self, Type, StartVertex, Count);
+    float Saved[4];
+    const int Dimmed = DimShadow(Self, Saved);
+    const HRESULT Result = OriginalDrawPrimitive(Self, Type, StartVertex, Count);
+    if (Dimmed) IDirect3DDevice9_SetVertexShaderConstantF((IDirect3DDevice9 *)Self, 80, Saved, 1);
+    return Result;
 }
 
 static HRESULT STDMETHODCALLTYPE WatchedDrawIndexedPrimitive(void *Self, D3DPRIMITIVETYPE Type, INT BaseVertex, UINT MinVertex,
                                                              UINT Vertices, UINT StartIndex, UINT Count) {
+    NoteCasterDraw(Self, 1, (unsigned)Type, Count, Vertices, (DWORD)(size_t)__builtin_return_address(0));
+    NoteCensusDraw(Self, Count);
     NoteDraw(Self, 1, (unsigned)Type, Count, Vertices, (DWORD)(size_t)__builtin_return_address(0), (const DWORD *)__builtin_frame_address(0));
-    return OriginalDrawIndexedPrimitive(Self, Type, BaseVertex, MinVertex, Vertices, StartIndex, Count);
+    float Saved[4];
+    const int Dimmed = DimShadow(Self, Saved);
+    const HRESULT Result = OriginalDrawIndexedPrimitive(Self, Type, BaseVertex, MinVertex, Vertices, StartIndex, Count);
+    if (Dimmed) IDirect3DDevice9_SetVertexShaderConstantF((IDirect3DDevice9 *)Self, 80, Saved, 1);
+    return Result;
 }
 
 static int PutHook(DWORD *Vtable, int Slot, void *Ours, void **Original) {
@@ -1283,6 +1659,7 @@ static void DeviceCreated(void *Device, HWND Window) {
 static void BeforePresent(void *Device) {
     (void)Device;
     Frames++;
+    PrintCensus();
     if (FrameDrawCount >= DrawsToCount && FramesWritten < FramesToWrite) {
         FramesWritten++;
         Log("[shadow] frame %lu holds %lu receiver draw(s)%s:", Frames, DrawsThisFrame, FrameDrawCount < (int)DrawsThisFrame ? " (the first ones are listed)" : "");
@@ -1298,20 +1675,25 @@ static void BeforePresent(void *Device) {
             for (int Link = 0; Link < Draw->ChainCount && Used + 12 < sizeof Chain; Link++)
                 Used += (size_t)snprintf(Chain + Used, sizeof Chain - Used, "%s%08lX", Link ? " " : "", (unsigned long)Draw->Chain[Link]);
             Log("[shadow]     target %lux%lu; return addresses on the stack: %s", (unsigned long)Draw->TargetWidth, (unsigned long)Draw->TargetHeight, Chain);
+            if (DrawsWanted >= 3) {
+                Log("[shadow]     stage 0 texture %p; c80 = (%g, %g, %g, %g)", Draw->Texture0, (double)Draw->Colour[0], (double)Draw->Colour[1], (double)Draw->Colour[2], (double)Draw->Colour[3]);
+                for (int Row = 0; Row < 5; Row++)
+                    Log("[shadow]     c%d = (%g, %g, %g, %g)", 55 + Row, (double)Draw->Planes[Row * 4], (double)Draw->Planes[Row * 4 + 1], (double)Draw->Planes[Row * 4 + 2], (double)Draw->Planes[Row * 4 + 3]);
+            }
         }
     }
     FrameDrawCount = 0;
     if (DrawsThisFrame > MostInFrame) MostInFrame = DrawsThisFrame;
-    if (Frames == 120 || Frames == 600 || Frames == 3000)
+    if (DrawsWanted && (Frames == 120 || Frames == 600 || Frames == 3000))
         Log("[shadow] after %lu frames: %lu receiver draw(s) in the last frame, %lu in the busiest so far, %lu in all; %d receiver shader(s) known",
             Frames, DrawsThisFrame, MostInFrame, DrawsTotal, ReceiverCount);
-    if (Frames == 600 || Frames == 3000)
+    if (DrawsWanted && (Frames == 600 || Frames == 3000))
         for (int Index = 0; Index < SetterCount; Index++)
             Log("[shadow]   a receiver shader is set from 0x%08lX: %lu time(s) so far", (unsigned long)SetterAddress[Index], SetterCalls[Index]);
-    if (Frames == 600 || Frames == 3000)
+    if (DrawsWanted && (Frames == 600 || Frames == 3000))
         for (int Index = 0; Index < CallerCount; Index++)
             Log("[shadow]   receiver draws called from 0x%08lX: %lu so far", (unsigned long)CallerAddress[Index], CallerDraws[Index]);
-    if (Frames == 600 || Frames == 3000)
+    if (DrawsWanted && (Frames == 600 || Frames == 3000))
         for (int Index = 0; Index < ReceiverCount; Index++)
             Log("[shadow]   receiver shader #%d (%u tokens): %lu draw(s) so far", Index, ReceiverLength[Index], ReceiverDraws[Index]);
     DrawsThisFrame = 0;
@@ -1325,8 +1707,10 @@ void RiotShadowTraceApply(void) {
     if (DumpKey > 0)
         Log("[shadow] [Debug] ShadowDumpKey=%d: each press writes the next %d shadow passes twice, as RiotFix.Shadow.Kpp.nn.game.tga (as the game left it) and .blur.tga (after the soft shadows)",
             DumpKey, (int)MostKeyDumps);
-    if (!DrawsWanted) return;
+    if (ShadowOpacity < 1.0f)
+        Log("[shadow] [AdvancedVideo] fShadowOpacity=%g: what the shadow receivers subtract from the scene is scaled by it (The Suffering only)", (double)ShadowOpacity);
+    if (!DrawsWanted && ShadowOpacity >= 1.0f) return;
     static const RiotDeviceHooks Hooks = { DeviceCreated, NULL, NULL, BeforePresent, NULL };
     if (!RiotDeviceWatch(&Hooks)) Log("[shadow] the device could not be watched; the receiver draws are not measured");
-    else Log("[shadow] waiting for the device ([Debug] ShadowDraws)");
+    else Log("[shadow] waiting for the device (%s)", DrawsWanted ? "[Debug] ShadowDraws" : "[AdvancedVideo] fShadowOpacity");
 }

@@ -18,6 +18,8 @@ void RiotDisplayApply(void);
 /* ---------------------------------------------------------------- The screen */
 float RiotScreenWidth(void);
 float RiotScreenHeight(void);
+/* How many times wider the picture is than the 4:3 view the engine culls with (1 or more; RiotRendering widens its culling window by it). */
+float RiotDisplayCullingWidth(void);
 /* 1 while a game is running and the HUD (not a menu) is being drawn. */
 int RiotPlayLayout(void);
 /* 1 while menus are drawn inside a centred 4:3 box; fills the box's left edge and the aspect difference. */

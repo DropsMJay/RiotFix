@@ -76,6 +76,8 @@ static volatile LONG LoadCount;
 
 static void LogLoad(const unsigned char *Texture, const unsigned char *Stream) {
     const LONG Number = InterlockedIncrement(&LoadCount);
+    static int ClassLogged;   /* 0.6.77c: the stream's class, to compare with the one the model readers get */
+    if (!ClassLogged) { ClassLogged = 1; DWORD Class; memcpy(&Class, Stream, 4); Log("Texture reader: the stream's class (vtable) is 0x%08lX", (unsigned long)Class); }
     if (Number > MaximumLoggedLoads) {
         if (Number == MaximumLoggedLoads + 1) Log("Texture loads: log limit of %d reached, the rest are not written", MaximumLoggedLoads);
         return;
@@ -244,7 +246,8 @@ static void DeclareSize(void *Texture, const LooseTexture *Entry) {
 }
 
 /* ================================================================ Hook */
-static int ThisCall TextureReaderHook(void *Texture, void *Stream) {
+static DWORD ReadingSlot = TLS_OUT_OF_INDEXES;   /* 0.6.70l: the thread's slot that holds the id being read */
+static int ReadReplaced(void *Texture, void *Stream) {
     if (LogLoads) LogLoad(Texture, Stream);
     const LooseTexture *Entry = LooseCount ? Replacement(Texture, Stream) : NULL;
     if (!Entry) return OriginalReader(Texture, Stream);
@@ -258,6 +261,17 @@ static int ThisCall TextureReaderHook(void *Texture, void *Stream) {
     memcpy(S + StreamBase, Saved, 4); memcpy(S + StreamPosition, Saved + 4, 4); memcpy(S + StreamLimit, Saved + 8, 4);
     if (!Result) Log("Textures: the game's reader refused %s (%lu bytes)", Entry->Path, Entry->ChunkBytes);
     else if (Entry->Declared) DeclareSize(Texture, Entry);
+    return Result;
+}
+
+static int ThisCall TextureReaderHook(void *Texture, void *Stream) {
+    if (ReadingSlot == TLS_OUT_OF_INDEXES) return ReadReplaced(Texture, Stream);
+    DWORD Id = 0;
+    memcpy(&Id, (const unsigned char *)Texture + TextureId, 4);
+    void *const Before = TlsGetValue(ReadingSlot);
+    TlsSetValue(ReadingSlot, (void *)(size_t)Id);
+    const int Result = ReadReplaced(Texture, Stream);
+    TlsSetValue(ReadingSlot, Before);
     return Result;
 }
 
@@ -312,4 +326,14 @@ void RiotTextureApply(void) {
     Log("Texture reader hook (%s%s%s): %s", LogLoads ? "log of every load, first " : "", LogLoads ? "4000" : "",
         LooseCount ? (LogLoads ? ", loose files" : "loose files") : "", Ok ? "ok" : "FAILED");
     if (!Ok) LooseCount = 0;
+}
+
+/* 0.6.70l */
+unsigned long RiotTextureReadingId(void) { return ReadingSlot == TLS_OUT_OF_INDEXES ? 0ul : (unsigned long)(size_t)TlsGetValue(ReadingSlot); }
+
+int RiotTextureWatchReads(void) {
+    if (CurrentGame == GameUnknown || !Addresses[CurrentGame].Registration) return 0;
+    if (ReadingSlot == TLS_OUT_OF_INDEXES) ReadingSlot = TlsAlloc();
+    if (ReadingSlot == TLS_OUT_OF_INDEXES) return 0;
+    return InstallHook();
 }

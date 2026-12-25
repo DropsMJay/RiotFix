@@ -17,6 +17,7 @@
  */
 #include "RiotCore.h"
 #include "RiotDrawCensus.h"
+#include "RiotPixelLight.h"
 #include "RiotDevice.h"
 #include "RiotFlashlightShadow.h"
 #include "RiotWaterReflection.h"
@@ -159,6 +160,7 @@ typedef struct {
     unsigned Index, Target; int Kind; DWORD Type; UINT Primitives, Vertices;
     DWORD Blend, Source, Dest, Z, ZWrite, ZFunc, AlphaTest, TextureFormat, Stride, Fvf; void *Vs, *Ps;
     UINT TextureWidth, TextureHeight; int HaveTexture, HaveBounds; float Low[3], High[3], X, Y, W, Clip[16];
+    void *Buffer, *TexturePointer; UINT BufferOffset, BufferCount; INT BufferFirst;   /* 0.6.70am: which mesh and which texture this draw is, the same in every frame */
 } WaterDraw;
 static WaterDraw WaterList[MostWater];
 static unsigned WaterCount, WaterFrameDraws, WaterDumps;
@@ -190,6 +192,7 @@ static void NoteWater(int Kind, DWORD Type, UINT Primitives, UINT Vertices, INT 
     D->Blend = State(D3DRS_ALPHABLENDENABLE); D->Source = State(D3DRS_SRCBLEND); D->Dest = State(D3DRS_DESTBLEND);
     D->Z = State(D3DRS_ZENABLE); D->ZWrite = State(D3DRS_ZWRITEENABLE); D->ZFunc = State(D3DRS_ZFUNC); D->AlphaTest = State(D3DRS_ALPHATESTENABLE);
     D->Vs = VertexShader; D->Ps = PixelShader; D->Stride = StreamStride; D->Fvf = CurrentFvf;
+    D->Buffer = StreamBuffer0; D->BufferOffset = StreamOffset0; D->BufferFirst = First; D->BufferCount = Count; D->TexturePointer = Texture0;
     D->X = Constants[0][3]; D->Y = Constants[1][3]; D->W = Constants[3][3];
     memcpy(D->Clip, Constants, sizeof D->Clip);   /* c0..c3 */
     if (Texture0 && IDirect3DBaseTexture9_GetType((IDirect3DBaseTexture9 *)Texture0) == D3DRTYPE_TEXTURE) {
@@ -259,9 +262,10 @@ static void PrintWater(unsigned Frame) {
                 } else snprintf(Plane, sizeof Plane, " | plane n/a");
             }
         }
-        Log("[water]   draw %u: %s %u vertices %u primitives | target %u | blend %d src %d dst %d | z %d write %d func %d | atest %d | vs %p ps %p | tex %s | stride %u | origin %s | %s%s%s",
+        Log("[water]   draw %u: %s %u vertices %u primitives | target %u | blend %d src %d dst %d | z %d write %d func %d | atest %d | vs %p ps %p | tex %s | stride %u | origin %s | %s%s%s | mesh %p+%u first %d count %u | texture %p",
             D->Index, D->Kind ? "indexed" : "plain", (unsigned)D->Vertices, (unsigned)D->Primitives, D->Target, (int)D->Blend, (int)D->Source, (int)D->Dest,
-            (int)(D->Z & 15), (int)(D->ZWrite & 15), (int)(D->ZFunc & 15), (int)D->AlphaTest, D->Vs, D->Ps, Texture, (unsigned)D->Stride, Where, Extent, Tag, Plane);
+            (int)(D->Z & 15), (int)(D->ZWrite & 15), (int)(D->ZFunc & 15), (int)D->AlphaTest, D->Vs, D->Ps, Texture, (unsigned)D->Stride, Where, Extent, Tag, Plane,
+            D->Buffer, (unsigned)D->BufferOffset, (int)D->BufferFirst, (unsigned)D->BufferCount, D->TexturePointer);
     }
     Log("[water] %u of the %u draws are FLAT", Flat, WaterCount);
     WaterCount = 0;
@@ -275,9 +279,29 @@ static float LastLow[3], LastHigh[3];   /* the bounds of the draw FlatAndWide sa
 /* 0.6.64b: a water surface lies at y = 0 of its own object (the dumps of 0.6.64a: the water of one room, 0.00; the layers on the floor of another room, 200000 and 181566, which are not water). [Water] fReflectionMaxObjectY is the farthest from 0 the draw's y may be; 0 = no limit. */
 static float MaxObjectY = 1000.0f;
 static float MinSide = 8192.0f;
-static int SquareOnly;
-static unsigned NotAtZero, TooSmall, NotSquare;   /* NotSquare (0.6.66h): left out because the texture is not square ([Water] iReflectionSquareTexture); TooSmall: left out because the short side is under fReflectionMinSide (0.6.64e) */
+static unsigned NotAtZero, TooSmall;   /* TooSmall: left out because the short side is under fReflectionMinSide (0.6.64e) */
 static unsigned TintedWater[3];
+/* 0.6.70w: water by material. [Water] sReflectionTextures lists the textures that ARE water (ids as in SurrealEd, package_resource, e.g. 61_00c3): when it has entries, a flat blended draw whose stage-0 texture is known and not listed gets no reflection, and a listed one gets it whatever its size or height.
+   A texture whose id is not known (the texture reader is only watched with iPerPixelLightning=1) is judged by the size and height rules as before. */
+enum { MostIds = 64 };
+static unsigned long OnlyIds[MostIds];
+static unsigned OnlyCount, NotListedById, ListedById, ListedSeen;
+static unsigned ParseIdList(const char *Text, unsigned long *Out) {
+    unsigned Count = 0;
+    for (const char *P = Text; *P && Count < MostIds; ) {
+        if (*P >= '0' && *P <= '9') {
+            unsigned long Package = 0, Resource = 0; int Ok = 0;
+            while (*P >= '0' && *P <= '9') Package = Package * 10 + (unsigned long)(*P++ - '0');
+            if (*P == '_') {
+                P++;
+                while ((*P >= '0' && *P <= '9') || (*P >= 'a' && *P <= 'f') || (*P >= 'A' && *P <= 'F')) { Resource = Resource * 16 + (unsigned long)(*P <= '9' ? *P - '0' : (*P | 32) - 'a' + 10); P++; Ok = 1; }
+            }
+            if (Ok && Package < 0x10000 && Resource < 0x10000) Out[Count++] = (Package << 16) | Resource;
+        } else P++;
+    }
+    return Count;
+}
+static int IdIn(const unsigned long *List, unsigned Count, unsigned long Id) { for (unsigned I = 0; I < Count; I++) if (List[I] == Id) return 1; return 0; }
 static int FlatAndWide(INT First, UINT Count) {
     if (!StreamBuffer0 || StreamStride != 12 || Count < 4 || Count > 20000 || First < 0) return 0;
     CandidateEntry *const E = &CandidateCache[(((unsigned)((size_t)StreamBuffer0 >> 4) * 31u) + (unsigned)First * 7u + Count) & 511];
@@ -341,20 +365,11 @@ static HRESULT STDMETHODCALLTYPE WatchedDraw(void *Self, DWORD Type, UINT Start,
     if (Dumping) { const UINT N = VertexCountOf(Type, Primitives); NoteWater(0, Type, Primitives, N, (INT)Start, N); }
     return OriginalDraw(Self, Type, Start, Primitives);
 }
-/* 0.6.66h: the size of the texture in stage 0, 0 x 0 when there is none that can be read. */
-static int Texture0Size(UINT *Width, UINT *Height) {
-    *Width = *Height = 0;
-    if (!Texture0 || IDirect3DBaseTexture9_GetType((IDirect3DBaseTexture9 *)Texture0) != D3DRTYPE_TEXTURE) return 0;
-    D3DSURFACE_DESC Desc;
-    if (FAILED(IDirect3DTexture9_GetLevelDesc((IDirect3DTexture9 *)Texture0, 0, &Desc))) return 0;
-    *Width = Desc.Width; *Height = Desc.Height;
-    return 1;
-}
 /* 0.6.66g (measurement): what the reflection is given. Each kind of draw that passes the water rule (texture format and size, the draw's extent in its own space, the alpha test, the blend's source,
  * its y) is written once, when it is first seen, and counted; the counts are written again every 3000 frames. A street decal that looks like a mirror, or a floor that is not water, shows up here with
  * its texture and size, which is what a rule against it needs (no F10 needed). */
 enum { MostReflectedKinds = 48 };
-static struct { DWORD Format; UINT Width, Height; int Ex, Ez; int AlphaTest, Source; float Y; unsigned Draws, Vertices, Primitives, FirstFrame; } ReflectedKinds[MostReflectedKinds];
+static struct { unsigned long Id; DWORD Format; UINT Width, Height; int Ex, Ez; int AlphaTest, Source; float Y; unsigned Draws, Vertices, Primitives, FirstFrame; } ReflectedKinds[MostReflectedKinds];
 static unsigned ReflectedKindCount, ReflectedOver;
 static void NoteReflected(UINT Vertices, UINT Primitives) {
     DWORD Format = 0; UINT W = 0, H = 0;
@@ -362,19 +377,20 @@ static void NoteReflected(UINT Vertices, UINT Primitives) {
         D3DSURFACE_DESC Desc;
         if (SUCCEEDED(IDirect3DTexture9_GetLevelDesc((IDirect3DTexture9 *)Texture0, 0, &Desc))) { Format = (DWORD)Desc.Format; W = Desc.Width; H = Desc.Height; }
     }
+    const unsigned long Id = RiotTextureIdOf(Texture0);
     const int Ex = (int)((LastHigh[0] - LastLow[0]) * 10.0f), Ez = (int)((LastHigh[2] - LastLow[2]) * 10.0f), At = State(D3DRS_ALPHATESTENABLE), Src = State(D3DRS_SRCBLEND);
     for (unsigned K = 0; K < ReflectedKindCount; K++) {
-        if (ReflectedKinds[K].Format == Format && ReflectedKinds[K].Width == W && ReflectedKinds[K].Height == H && ReflectedKinds[K].Ex == Ex && ReflectedKinds[K].Ez == Ez &&
+        if (ReflectedKinds[K].Id == Id && ReflectedKinds[K].Format == Format && ReflectedKinds[K].Width == W && ReflectedKinds[K].Height == H && ReflectedKinds[K].Ex == Ex && ReflectedKinds[K].Ez == Ez &&
             ReflectedKinds[K].AlphaTest == At && ReflectedKinds[K].Source == Src) { ReflectedKinds[K].Draws++; return; }
     }
     if (ReflectedKindCount >= MostReflectedKinds) { ReflectedOver++; return; }
-    ReflectedKinds[ReflectedKindCount].Format = Format; ReflectedKinds[ReflectedKindCount].Width = W; ReflectedKinds[ReflectedKindCount].Height = H;
+    ReflectedKinds[ReflectedKindCount].Id = Id; ReflectedKinds[ReflectedKindCount].Format = Format; ReflectedKinds[ReflectedKindCount].Width = W; ReflectedKinds[ReflectedKindCount].Height = H;
     ReflectedKinds[ReflectedKindCount].Ex = Ex; ReflectedKinds[ReflectedKindCount].Ez = Ez; ReflectedKinds[ReflectedKindCount].AlphaTest = At; ReflectedKinds[ReflectedKindCount].Source = Src;
     ReflectedKinds[ReflectedKindCount].Y = LastLow[1]; ReflectedKinds[ReflectedKindCount].Draws = 1; ReflectedKinds[ReflectedKindCount].Vertices = Vertices;
     ReflectedKinds[ReflectedKindCount].Primitives = Primitives; ReflectedKinds[ReflectedKindCount].FirstFrame = FrameNumber;
     char Name[24]; NameFormat(Format, Name, sizeof Name);
-    Log("[water] a kind of draw given a reflection (frame %u): texture %s %ux%u, extent %.1f x %.1f units in its object, y %.2f, %u vertices, %u primitives, alpha test %d, blend source %d",
-        FrameNumber, Name, W, H, (double)Ex / 10.0, (double)Ez / 10.0, (double)LastLow[1], Vertices, Primitives, At, Src);
+    Log("[water] a kind of draw given a reflection (frame %u): texture %u_%04lX %s %ux%u, extent %.1f x %.1f units in its object, y %.2f, %u vertices, %u primitives, alpha test %d, blend source %d",
+        FrameNumber, (unsigned)(Id >> 16), Id & 0xFFFFul, Name, W, H, (double)Ex / 10.0, (double)Ez / 10.0, (double)LastLow[1], Vertices, Primitives, At, Src);
     ReflectedKindCount++;
 }
 static HRESULT STDMETHODCALLTYPE WatchedDrawIndexedInner(void *Self, DWORD Type, INT Base, UINT Min, UINT Vertices, UINT Start, UINT Primitives);
@@ -397,17 +413,19 @@ static HRESULT STDMETHODCALLTYPE WatchedDrawIndexedInner(void *Self, DWORD Type,
     /* 0.6.64e: the blood decal of the dump of frame 777 (DXT5 256x256, y 0.00 to 4.10 in its object, the alpha test on) is flat, blended and in the floor's plane like the water, and so is the water's first layer (DXT5 64x64, y 0.00, the alpha test ON too: the
      * rule of 0.6.64d, "alpha test on = decal", was wrong and took the reflection off the water). What the dumps show: every first layer of water measured is at least 16384 units on both sides (16384, 16384, 32768 in two rooms), the decal's short
      * side is 1587, 936 and 1404. So the short side of the draw has to be at least [Water] fReflectionMinSide (default 8192, 4 metres). */
-    if (MinSide > 0.0f) {
-        const float Ex = LastHigh[0] - LastLow[0], Ez = LastHigh[2] - LastLow[2];
-        if ((Ex < Ez ? Ex : Ez) < MinSide) { TooSmall++; return OriginalDrawIndexed(Self, Type, Base, Min, Vertices, Start, Primitives); }
-    }
-    if (SquareOnly) {   /* 0.6.66h: the water's textures are square (64x64 in Ties That Bind's sewer, 128 and 256 in The Suffering's); the street's curved decal ribbons are 128x64 */
-        UINT W, H;
-        if (Texture0Size(&W, &H) && W != H) { NotSquare++; return OriginalDrawIndexed(Self, Type, Base, Min, Vertices, Start, Primitives); }
-    }
-    if (MaxObjectY > 0.0f && fabsf(LastLow[1]) > MaxObjectY) {   /* flat, wide and blended over, but not at y = 0 of its object: a layer on a floor, not water */
-        NotAtZero++;
-        return OriginalDrawIndexed(Self, Type, Base, Min, Vertices, Start, Primitives);
+    const unsigned long TextureId = RiotTextureIdOf(Texture0);
+    const int Listed = TextureId && OnlyCount && IdIn(OnlyIds, OnlyCount, TextureId);
+    if (TextureId && OnlyCount && !Listed) { NotListedById++; return OriginalDrawIndexed(Self, Type, Base, Min, Vertices, Start, Primitives); }
+    if (Listed) ListedSeen++;
+    else {   /* no list says what this is: the size, texture shape and height rules decide */
+        if (MinSide > 0.0f) {
+            const float Ex = LastHigh[0] - LastLow[0], Ez = LastHigh[2] - LastLow[2];
+            if ((Ex < Ez ? Ex : Ez) < MinSide) { TooSmall++; return OriginalDrawIndexed(Self, Type, Base, Min, Vertices, Start, Primitives); }
+        }
+        if (MaxObjectY > 0.0f && fabsf(LastLow[1]) > MaxObjectY) {   /* flat, wide and blended over, but not at y = 0 of its object: a layer on a floor, not water */
+            NotAtZero++;
+            return OriginalDrawIndexed(Self, Type, Base, Min, Vertices, Start, Primitives);
+        }
     }
     NoteReflected(Vertices, Primitives);
     const HRESULT Result = OriginalDrawIndexed(Self, Type, Base, Min, Vertices, Start, Primitives);
@@ -530,8 +548,8 @@ static void Report(void) {
 static void BeforePresent(void *Device) {
     (void)Device;
     FrameNumber++;
+    if (Reflecting && OnlyCount && FrameNumber % 600 == 0) Log("[water] frame %u: by material, %u draws of listed textures reflected, %u left without a reflection because their texture is not in sReflectionTextures", FrameNumber, ListedSeen, NotListedById);
     if (Reflecting && TooSmall && FrameNumber % 600 == 0) { Log("[water] frame %u: %u flat blended draws so far were left without a reflection because their short side is under %g units (decals such as blood; [Water] fReflectionMinSide)", FrameNumber, TooSmall, (double)MinSide); TooSmall = 0; }
-    if (Reflecting && NotSquare && FrameNumber % 600 == 0) Log("[water] frame %u: %u flat blended draws so far were left without a reflection because their texture is not square ([Water] iReflectionSquareTexture)", FrameNumber, NotSquare);
     if (Reflecting && NotAtZero && FrameNumber % 600 == 0) { Log("[water] frame %u: %u flat blended draws so far were left without a reflection because their y in their own object is farther than %g from 0 ([Water] fReflectionMaxObjectY)", FrameNumber, NotAtZero, (double)MaxObjectY); NotAtZero = 0; }
     if (Reflecting && ReflectedKindCount && FrameNumber % 3000 == 0) {
         for (unsigned K = 0; K < ReflectedKindCount; K++) { char Name[24]; NameFormat(ReflectedKinds[K].Format, Name, sizeof Name);
@@ -585,9 +603,17 @@ void RiotDrawCensusApply(void) {
     if (Reflecting) {
         MaxObjectY = IniFloat("Water", "ReflectionMaxObjectY", 1000.0f);
         if (!(MaxObjectY >= 0.0f)) { Log("[water] fReflectionMaxObjectY %g is under 0; 0 (no limit) is used", (double)MaxObjectY); MaxObjectY = 0.0f; }
-        SquareOnly = IniInt("Water", "ReflectionSquareTexture", 0) != 0;
         MinSide = IniFloat("Water", "ReflectionMinSide", 8192.0f);
         if (!(MinSide >= 0.0f)) { Log("[water] fReflectionMinSide %g is under 0; 0 (no limit) is used", (double)MinSide); MinSide = 0.0f; }
+        {   /* 0.6.70w: water by material */
+            char Only[512];
+            IniText("Water", "ReflectionTextures", "", Only, sizeof Only);
+            OnlyCount = ParseIdList(Only, OnlyIds);
+            if (OnlyCount) {
+                Log("[water] by material ([Water] sReflectionTextures %u id(s)): a listed texture is water whatever its size or height, an unlisted one is not; a texture whose id is unknown (iPerPixelLightning=0) goes by the rules below", OnlyCount);
+                for (unsigned I = 0; I < OnlyCount; I++) Log("[water]   water: %lu_%04lX", OnlyIds[I] >> 16, OnlyIds[I] & 0xFFFFul);
+            }
+        }
         Log("[water] the reflection is given to flat blended draws whose y in their own object is within %g of 0 (0 = every one) ([Water] fReflectionMaxObjectY) and whose short side is at least %g units (0 = any) ([Water] fReflectionMinSide)", (double)MaxObjectY, (double)MinSide);
     }
     Measuring = Mode != 0;

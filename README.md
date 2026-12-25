@@ -69,10 +69,10 @@ More in `Docs/Launcher.md`.
 
 ### Graphics (`[AdvancedVideo]`)
 - **Anti-aliasing (`sMSAA`):** the game's own Anti-Aliasing list does nothing. With 2 to 16 here the picture is really multisampled (the most your card offers up to that number).
-- **Sharper shadows (`iDynamicShadowsResolution`):** shadow texture size per character (original 256, up to 2048), with a matching depth buffer. **Soft shadows** (`fSoftShadows`, `iSoftShadowsSamples`), fade distance, who casts and who receives shadows (`iShadowCasters`, `iObjectsReceiveShadows`), minimum light angle. Both games.
-- **The flashlight per pixel (`iFlashlightPerPixel`):** the pool of light is round instead of a diamond on coarse floors.
+- **Sharper shadows (`iDynamicShadowsResolution`):** shadow texture size per character and side of the flashlight's depth map (original 256, up to 2048), with a matching depth buffer. **Soft shadows** (`fSoftShadows`, `iSoftShadowsSamples`), fade distance, who casts and who receives shadows (`iShadowCasters`, `iObjectsReceiveShadows`), minimum light angle. Both games.
+- **The flashlight per pixel (`iPerPixelLightning`):** the pool of light is round instead of a diamond on coarse floors. The same switch, in The Suffering, lights the scene's other lights per pixel.
 - **The flashlight's shadow (`iFlashlightDynamicShadow`):** characters cast a shadow in its light, with a soft edge (`iFlashlightShadowFilter`, `fFlashlightShadowSpread`). In Ties That Bind the shadow also falls on the world (`iFlashlightWorldShadow`): ground, walls, and the fence as a caster.
-- **The Suffering:** `iPerPixelLightning` lights the scene's other lights per pixel; `iFlashlightCone` makes the cone close or open near a wall; `fCullingRenderDistance` raises the object draw distance.
+- **The Suffering:** `iFlashlightCone` makes the cone close or open near a wall; `fCullingRenderDistance` raises the object draw distance.
 - **Level of detail (`fLODRenderDistance`):** characters and objects keep their full mesh at longer distances.
 - **Fog (`sType` in `[Fog]`):** `radial` fog is computed on the distance to the camera instead of the depth, so things at the edge of the screen fog like those at the centre.
 - **`[Shader]`:** the picture in black and white, saturation and contrast (`iBlackAndWhite`, `iColourGrading`).
@@ -160,7 +160,8 @@ Requires MinGW-w64 (i686). Run `Build.sh` (or `Build.bat` on Windows); the outpu
 ## Credits
 
 - Widescreen and several system fixes follow the methods of **FusionFix / WidescreenFixesPack by ThirteenAG** (MIT), reimplemented in C from the original executables.
+- RiotFix's own window (Insert key) is drawn with **Dear ImGui by Omar Cornut and contributors** (MIT), https://github.com/ocornut/imgui, built and linked into `dinput8.dll` / `RiotFix.asi` when `Vendor/imgui` is present (`Vendor/README.md`, `Docs/ImGui.md`). Its licence text is in `ThirdPartyLicences.txt`, which goes with every release.
 
 ## Licence
 
-MIT.
+MIT. The third-party software RiotFix uses keeps its own licence: see `ThirdPartyLicences.txt`.
